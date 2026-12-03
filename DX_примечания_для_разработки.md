@@ -153,7 +153,7 @@ Wiki: https://wiki.mydataexpress.ru/rukovodstvo_po_polzovaniu_dx:shablony#master
 
 | Файл | Состояние |
 |---|---|
-| `DX_selection_extensions/kok80-poisk3.1.epas` | **Рабочая** версия 3.1: EConvertError в SetVarsForQueryGrid исправлен, защиты от nil в GetQueryFilter/GetDomSources/GetQueryGridCode, try/except в OnTimer/ClearFilterField/MainWindow_pages_OnChange, debug «не настроен в конфигураторе» только при DebugModeKOK80Poisk |
+| `DX_selection_extensions/kok80-poisk3.1.epas` | **Рабочая** версия 3.1: EConvertError в SetVarsForQueryGrid исправлен, защиты от nil в GetQueryFilter/GetDomSources/GetQueryGridCode, try/except в OnTimer/ClearFilterField/MainWindow_pages_OnChange, debug «не настроен в конфигураторе» только при DebugModeKOK80Poisk; исправлен баг кнопки «Меню» (btMenuButton) — см. раздел 9 |
 | `DX_selection_extensions/kok80-poisk3.1 (есть ошибка компиляции).epas` | Битая заготовка (~410 строк, нет большинства процедур) — не использовать |
 | `DX_selection_extensions/kok80-poisk3.00.epas` | Полный оригинал 3.00 (3999 строк), база для правок |
 | `DX_My_extensions/Работа с файлами/ImportDataInspection.epas` | 3.1: флаг `OnlyErrorsMode` для фильтра ошибок + поиск в окне «Найти и заменить» (CustomFilter `==`, fallback скан по RecId), отладка убрана |
@@ -198,3 +198,16 @@ Flags - МНОЖЕСТВО TCopyFileFlags, передавать литерало
 Почему важно: на вызов CopyFile ушло 4 итерации (2 параметра -> Boolean -> 0 -> множество). Перед использованием малоизвестных встроенных функций DX сверять сигнатуру на wiki (api:procs:*).
 
 Resherved words DX-скрипта, которые нельзя использовать как имена свойств OLE-объектов через точку: Type, End (например Shape.Type, Range.End - ошибка компиляции; обходить через try/except-перебор и Collapse/Start). Переменную не называть pos (конфликт с функцией Pos).
+
+## 9. Паттерн: Z-порядок после растягивания запроса на всю форму (kok80-poisk 3.1, проверено 2026-06-01)
+
+Баг: на простой форме с запросами кнопка «Меню» (btMenuButton) перестаёт показывать GroupBox с кнопками запросов после переключения запроса. Причина НЕ в GroupBox.Visible — fm_OnResize растягивает активный запрос qg на всю форму (left=0, top=0, height/width = FormView), и заново показанный запрос ложится ВЫШЕ GroupBox; инверсия Visible у группы под запросом визуально ничего не даёт.
+
+Решение (в kok80-poisk3.1.epas):
+1. fm_OnResize: после растягивания запроса — `qg.SendToBack;` и `GroupBox.BringToFront;` (GroupBox из FormEvents.GroupBox через `TControl(fm.FindComponent(...))`, с nil-проверкой, try/except + debug).
+2. SearchPanelMenuButtonOnClick: nil-проверка `if GroupBox<>nil` + `GroupBox.BringToFront` после инверсии Visible.
+
+Синтаксические грабли DX-скрипта (ошибки компиляции, проверены):
+- `fm.FindComponent(...)` возвращает TComponent — прямое присваивание в TControl даёт `Type mismatch`;
+- `BringToFront`/`SendToBack` есть только у TControl, НЕ у TComponent — обращение через переменную TComponent даёт `Unknown identifier 'BRINGTOFRONT'`;
+- рабочая связка: `GroupBox:TControl;` + `GroupBox:=TControl(fm.FindComponent(имя));` — явное приведение, `BringToFront` доступен.
