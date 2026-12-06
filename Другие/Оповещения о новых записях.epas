@@ -1,0 +1,890 @@
+{@module
+author=Developer
+version=16.0
+description=Оповещения при появлении новых записей в выбранных формах. Записывает оповещенных пользователей в поле формы. При нажатии "Перейти" открывает список с переходом к первой новой записи. Возможность временного отключения отслеживания.
+@}
+
+{@action
+id=8A9B0C1D-3456-7890-11AB-CDEF23456789
+target=main
+origname=NewRecordNotifier
+name=Оповещения о новых записях
+group=Инструменты
+UI=<ui>
+  <divider caption="Настройки отслеживания"/>
+  <grid name="TrackedForms" caption="" height="200">
+    <form name="FormName" caption="Форма" required="1" texthint="Выберите форму для отслеживания"/>
+    <field name="NotifiedUsersField" caption="Оповещенные пользователи" source="FormName" filter="text" required="1" texthint="Поле, в которое будут записываться пользователи, получившие оповещение (через ; )"/>
+    <field name="AuthorField" caption="Поле с автором записи" source="FormName" filter="text" texthint="Поле, в котором хранится имя пользователя, создавшего запись. Если не указано - проверка не выполняется."/>
+    <field name="CreatedDateField" caption="Поле с датой создания" source="FormName" filter="date" texthint="Поле с датой создания записи. Используется для быстрой фильтрации новых записей."/>
+    <text name="UserName" caption="Оповещаемый пользователь" texthint="Список пользователей через ; (точка с запятой). Если пусто - для всех. Например: Админ;Дмитрий;Виктор"/>
+    <checkbox name="ShowDialog" caption="Показывать диалог" defaultvalue="1" texthint="Показывать модальное окно со списком новых записей"/>
+    <checkbox name="ShowInTrayForm" caption="Показывать в трее" defaultvalue="1" texthint="Отображать уведомление в системном трее для этой формы"/>
+  </grid>
+
+  <divider caption="Параметры оповещений"/>
+  <checkbox name="SoundEnabled" caption="Воспроизводить звук" defaultvalue="1" texthint="Проигрывать звук при оповещении"/>
+  <file name="SoundFile" caption="Звуковой файл (.wav)" filter="Медифайлы|*.wav" defaultvalue="C:\Windows\Media\tada.wav" texthint="Путь к WAV-файлу"/>
+
+  <divider caption="Настройки проверки"/>
+  <number name="CheckInterval" caption="Интервал проверки (сек)" defaultvalue="30" required="1" texthint="Как часто проверять новые записи (5-3600 секунд). Меньше 5 сек - большая нагрузка на базу!"/>
+</ui>
+description=<html>
+<b>Оповещения о новых записях v16.0</b><br/><br/>
+
+<b>Назначение:</b><br/>
+Расширение показывает оповещение при появлении новых записей в выбранных формах.<br/>
+Записывает оповещенных пользователей в поле формы.<br/>
+Не показывает оповещения для автора записи.<br/><br/>
+
+<b>Новое в v16.0:</b><br/>
+• <b>Временное отключение</b> — кнопка «Отложить на час» в диалоге оповещений<br/>
+• <b>Переход к первой новой записи</b> — при нажатии «Перейти к списку» открывается форма с переходом к первой новой записи<br/><br/>
+
+<b>Как настроить:</b><br/>
+В таблице <b>"Настройки отслеживания"</b> для каждой строки укажите:<br/>
+   - <b>Форма</b> - форму для отслеживания новых записей<br/>
+   - <b>Оповещенные пользователи</b> - поле для записи оповещенных<br/>
+   - <b>Поле с автором записи</b> - поле с именем пользователя (опционально)<br/>
+   - <b>Поле с датой создания</b> - для быстрой фильтрации<br/>
+   - <b>Оповещаемый пользователь</b> - список через ; (если пусто - для всех)<br/><br/>
+</html>
+@}
+
+const
+  TrayIconBase64 = 'AAABAAEAEBAAAAEAIABoBAAAFgAAACgAAAAQAAAAIAAAAAEAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ' +
+'AAD////////////////////////////////6/f//7vj//9Lu//+y4/7/iM/7/3nC9/+V1Pr/0e7///v9 ' +
+'////////+PHu//jx7v/48e7/+PHu//fw7v/t7e7/wd/x/4fM9f9JmvD/K3Di/xhOyv8QNbD/RpbT/5TW ' +
+'9f/u7e7/+PHu//Hk3f/x5N3/8eTd/+ri3f/A1uP/eLvs/y587f8HPNz/ACO//wAXpv8HGZD/MmOw/1nk ' +
+'+v+FzO3/5uHe//Hk3f/r1sz/69bM/+HTzv+yydj/Qpjp/xJS4/8ITt3/D27f/wAPkf8HFof/MpTL/3Hi ' +
+'9v925/v/j8Xi/+LUzf/r1sz/5Mm7/9zHvf+Ht9X/JXXh/wEoyv8AHLD/DEu2/yGc5v8gYrP/Nr7s/0fm ' +
+'/v+G9P7/c933/5K71P/eyLz/5Mm7/9i8r/+mvMj/IGnX/wIovf8AFJ3/AQ+K/xlVrv8kl+b/PcL4/07a ' +
+'/f9d6f7/We3+/2fd9/+FtM3/1rqs/927qv+/u7r/ZZ7c/yFGuP8GPKz/CGjB/xeW6v8oqPr/SsH7/1XT ' +
+'/P9R1/z/Otr9/zLi/v9q6Pv/b7DP/8isn//WrZn/vq+n/57N5v9Jj+j/FIXw/xe5/P8auvz/Ob78/0jE ' +
+'/P86v/v/MsT7/zPT/P824P3/aOz+/2ay0/+6oJP/zqCI/8SUff+doKT/Va3V/yKo8f8Rn/r/Eqj7/xim ' +
+'+/8Wm/n/Ia35/ym7+v8yzfz/ONv9/2bs/v9kvd//qZSM/8aSeP/AhWf/tYdw/5eLh/9plaz/I6Dl/wJt ' +
+'9v8Dhfn/CYr5/xGZ+f8Xqvn/Ib/7/yvQ/P9i6f7/ZtDr/5qKhf++hWn/u3dV/7t3Vf+4d1f/rXlh/3qG ' +
+'j/8qltf/Amr3/wWL+f8Nj/n/FKH5/xq0+v8fxfz/Ud39/4Lb8f+Viof/uHhZ/7RpRP+0aUT/tGlE/7Jp ' +
+'Rf+iblb/c36H/xiN4/8Cdff/CpT5/xGX+f8Yrfn/HLn6/1bQ+/+45fX/oYuD/7NsSf+tXDP/rVwz/61c ' +
+'M/+tXDP/q1w0/6BhQv9rd3//JIvS/wR49/8Jg/j/DYn4/xKa+P9Buvb/bqC8/5tqU/+sXzf/p04i/6dO ' +
+'Iv+nTiL/p04i/6dOIv+lTiT/lVY5/25rbP8og8n/Bnbz/wVy9/8Le/f/L4DQ/3Frbf+gUSv/p04i/6BB ' +
+'Ef+gQRH/oEER/6BBEf+gQRH/oEER/55BEv+ZRRv/glI8/2djZf9OcIr/V2V9/3xVRf+URyH/n0ER/6BB ' +
+'Ef+ZMwD/mTMA/5kzAP+ZMwD/mTMA/5kzAP+ZMwD/mDMB/5U1Bv+PORD/ij0Z/4s8Fv+TNgn/lzMC/5kz ' +
+'AP+ZMwD/AACsQQAArEEAAKxBAACsQQAArEEAAKxBAACsQQAArEEAAKxBAACsQQAArEEAAKxBAACsQQAA ' +
+'rEEAAKxBAACsQQ== ';
+
+type
+  TFormStat = record
+    FormName: string;
+    NewCount: Integer;
+    ShowDialog: Boolean;
+    ShowInTray: Boolean;
+  end;
+
+  TTrackedFormConfig = record
+    FormName: string;
+    NotifiedUsersField: string;
+    AuthorField: string;
+    CreatedDateField: string;
+    UserName: string;
+    ShowDialog: Boolean;
+    ShowInTray: Boolean;
+    Snoozed: Boolean;
+  end;
+
+var
+  g_TrackedForms: TVariantArray2d;
+  g_SoundEnabled: Integer;
+  g_SoundFile: string;
+  g_CheckInterval: Integer;
+  g_Timer: TTimer;
+  g_TrayIcon: TTrayIcon;
+  g_IsProcessing: Boolean;
+  g_LastCheckTime: TDateTime;
+  g_TotalChecks: Integer;
+  g_TotalNotifications: Integer;
+  g_NewRecordsList: array of string;
+  g_OldOnDatabaseClose: TNotifyEvent;
+  g_SnoozedForms: array of string;
+
+procedure OnShowAllClick(Sender: TObject); forward;
+procedure OnSnoozeClick(Sender: TObject); forward;
+procedure TimerTick(Sender: TObject); forward;
+procedure SnoozeForm(const FormName: string; const Minutes: Integer); forward;
+
+function VarToStrSafe(V: Variant): string;
+begin
+  Result := '';
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+      Result := VarToStr(V);
+  except
+    Result := '';
+  end;
+end;
+
+function VarToIntSafe(V: Variant): Integer;
+begin
+  Result := 0;
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+      Result := StrToIntDef(VarToStr(V), 0);
+  except
+    Result := 0;
+  end;
+end;
+
+function VarToBoolSafe(V: Variant): Boolean;
+begin
+  Result := False;
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+      Result := VarToStrSafe(V) = '1';
+  except
+    Result := False;
+  end;
+end;
+
+function GetGridValue(Grid: TVariantArray2d; Row, Col: Integer): string;
+begin
+  Result := '';
+  try
+    if (Length(Grid) > Row) and (Length(Grid[Row]) > Col) then
+      Result := VarToStrSafe(Grid[Row][Col]);
+  except
+    Result := '';
+  end;
+end;
+
+function GetGridRowCount(Grid: TVariantArray2d): Integer;
+begin
+  Result := 0;
+  try
+    Result := Length(Grid);
+  except
+    Result := 0;
+  end;
+end;
+
+function GetTrackedFormConfig(Row: Integer): TTrackedFormConfig;
+var
+  i: Integer;
+  SnoozeEnd: TDateTime;
+  SnoozeStr: string;
+  DatePart: string;
+  TimePart: string;
+  SpacePos: Integer;
+begin
+  Result.FormName := GetGridValue(g_TrackedForms, Row, 0);
+  Result.NotifiedUsersField := GetGridValue(g_TrackedForms, Row, 1);
+  Result.AuthorField := GetGridValue(g_TrackedForms, Row, 2);
+  Result.CreatedDateField := GetGridValue(g_TrackedForms, Row, 3);
+  Result.UserName := GetGridValue(g_TrackedForms, Row, 4);
+  Result.ShowDialog := VarToBoolSafe(g_TrackedForms[Row][5]);
+  Result.ShowInTray := VarToBoolSafe(g_TrackedForms[Row][6]);
+
+  Result.Snoozed := False;
+  for i := 0 to Length(g_SnoozedForms) - 1 do
+  begin
+    if Pos(Result.FormName + '|', g_SnoozedForms[i]) = 1 then
+    begin
+      SnoozeStr := Copy(g_SnoozedForms[i], Pos('|', g_SnoozedForms[i]) + 1, Length(g_SnoozedForms[i]));
+      SpacePos := Pos(' ', SnoozeStr);
+      SnoozeEnd := 0;
+      try
+        if SpacePos > 0 then
+        begin
+          DatePart := Copy(SnoozeStr, 1, SpacePos - 1);
+          TimePart := Copy(SnoozeStr, SpacePos + 1, Length(SnoozeStr));
+          SnoozeEnd := StrToDate(DatePart) + StrToTime(TimePart);
+        end
+        else
+          SnoozeEnd := StrToDate(SnoozeStr);
+      except
+        SnoozeEnd := 0;
+      end;
+      if (SnoozeEnd > 0) and (Now < SnoozeEnd) then
+        Result.Snoozed := True
+      else
+      begin
+        for i := i to Length(g_SnoozedForms) - 2 do
+          g_SnoozedForms[i] := g_SnoozedForms[i + 1];
+        SetLength(g_SnoozedForms, Length(g_SnoozedForms) - 1);
+      end;
+      Break;
+    end;
+  end;
+end;
+
+procedure SafeSetField(Fm: TdxForm; const FieldName: string; const Value: Variant);
+begin
+  try
+    Fm.Fields[FieldName] := Value;
+  except
+  end;
+end;
+
+procedure InitTrayIcon;
+var
+  SS: TStringStream;
+begin
+  g_TrayIcon := TTrayIcon.Create(nil);
+  g_TrayIcon.Hint := 'DataExpress. Новые записи';
+  g_TrayIcon.OnClick := @TimerTick;
+
+  if TrayIconBase64 <> '' then
+  begin
+    SS := TStringStream.Create(DecodeBase64(TrayIconBase64, False));
+    try
+      g_TrayIcon.Icon.LoadFromStream(SS);
+    except
+      g_TrayIcon.Icon := TIcon.Create;
+    end;
+    SS.Free;
+  end
+  else
+    g_TrayIcon.Icon := TIcon.Create;
+
+  g_TrayIcon.Visible := True;
+end;
+
+procedure ShowMsg(const Title: string; const Msg: string);
+begin
+  MessageDlg(Title, Msg, mtInformation, [mbOk]);
+end;
+
+function PlaySound(pszSound: PChar; hmod: WORD; fdwSound: integer): boolean;
+external 'PlaySoundA@winmm.dll stdcall';
+
+procedure SnoozeForm(const FormName: string; const Minutes: Integer);
+var
+  i: Integer;
+  SnoozeEnd: TDateTime;
+  Found: Boolean;
+begin
+  SnoozeEnd := Now + Minutes / 1440;
+  Found := False;
+
+  for i := 0 to Length(g_SnoozedForms) - 1 do
+  begin
+    if Pos(FormName + '|', g_SnoozedForms[i]) = 1 then
+    begin
+      g_SnoozedForms[i] := FormName + '|' + DateToStr(SnoozeEnd) + ' ' + TimeToStr(SnoozeEnd);
+      Found := True;
+      Break;
+    end;
+  end;
+
+  if not Found then
+  begin
+    SetLength(g_SnoozedForms, Length(g_SnoozedForms) + 1);
+    g_SnoozedForms[Length(g_SnoozedForms) - 1] := FormName + '|' + DateToStr(SnoozeEnd) + ' ' + TimeToStr(SnoozeEnd);
+  end;
+end;
+
+function GetNewRecordsBySQL(const Config: TTrackedFormConfig; const LastCheck: TDateTime;
+  const CurrentUser: string; var RecordsList: array of string): Integer;
+var
+  SQL: string;
+  Qry: TdxSQLQuery;
+  RecId: string;
+  NewCount: Integer;
+  NotifiedVal: string;
+  AuthorVal: string;
+  Year, Month, Day: Word;
+  DateStr: string;
+begin
+  Result := 0;
+  NewCount := 0;
+
+  SQL := 'SELECT r.id as RecId, r.[' + Config.NotifiedUsersField + '] as NotifiedList';
+  if Config.AuthorField <> '' then
+    SQL := SQL + ', r.[' + Config.AuthorField + '] as AuthorVal';
+  SQL := SQL + ' FROM [' + Config.FormName + '] r';
+
+  DecodeDate(LastCheck, Year, Month, Day);
+  DateStr := Format('%d-%.2d-%.2d', [Year, Month, Day]);
+  SQL := SQL + ' WHERE r.[' + Config.CreatedDateField + '] >= ''' + DateStr + '''';
+
+  Qry := SQLSelect(SQL);
+  try
+    Qry.Open;
+    while not Qry.Eof do
+    begin
+      RecId := VarToStrSafe(Qry.Field[0].Value);
+      NotifiedVal := VarToStrSafe(Qry.Field[1].Value);
+
+      if Pos('; ' + CurrentUser + ';', '; ' + NotifiedVal + ';') > 0 then
+      begin
+        Qry.MoveNext;
+        Continue;
+      end;
+      if Trim(NotifiedVal) = CurrentUser then
+      begin
+        Qry.MoveNext;
+        Continue;
+      end;
+
+      if Config.AuthorField <> '' then
+      begin
+        AuthorVal := VarToStrSafe(Qry.Field[2].Value);
+        if Trim(AuthorVal) = CurrentUser then
+        begin
+          Qry.MoveNext;
+          Continue;
+        end;
+      end;
+
+      SetLength(RecordsList, Length(RecordsList) + 1);
+      RecordsList[Length(RecordsList) - 1] := Config.FormName + '|' + RecId;
+      Inc(NewCount);
+      Qry.MoveNext;
+    end;
+    Result := NewCount;
+  finally
+    Qry.Free;
+  end;
+end;
+
+function GetNewRecordsByFullScan(const Config: TTrackedFormConfig;
+  const CurrentUser: string; var RecordsList: array of string): Integer;
+var
+  Fm: TdxForm;
+  RecId: string;
+  NewCount: Integer;
+  NotifiedList: string;
+  AuthorValue: string;
+begin
+  Result := 0;
+  NewCount := 0;
+  Fm := nil;
+
+  try
+    Fm := TdxForm.Create(Config.FormName);
+    Fm.Open;
+    Fm.MoveFirst;
+
+    while not Fm.EOF do
+    begin
+      RecId := IntToStr(Fm.RecId);
+      NotifiedList := VarToStrSafe(Fm.Fields[Config.NotifiedUsersField]);
+
+      if Pos('; ' + CurrentUser + ';', '; ' + NotifiedList + ';') > 0 then
+      begin
+        Fm.MoveNext;
+        Continue;
+      end;
+      if Trim(NotifiedList) = CurrentUser then
+      begin
+        Fm.MoveNext;
+        Continue;
+      end;
+
+      if Config.AuthorField <> '' then
+      begin
+        AuthorValue := VarToStrSafe(Fm.Fields[Config.AuthorField]);
+        if Trim(AuthorValue) = CurrentUser then
+        begin
+          Fm.MoveNext;
+          Continue;
+        end;
+      end;
+
+      SetLength(RecordsList, Length(RecordsList) + 1);
+      RecordsList[Length(RecordsList) - 1] := Config.FormName + '|' + RecId;
+      Inc(NewCount);
+      Fm.MoveNext;
+    end;
+
+    Result := NewCount;
+  finally
+    if Fm <> nil then
+    begin
+      Fm.Close;
+      Fm.Free;
+    end;
+  end;
+end;
+
+function IsUserInNotifyList(const UserName: string; const Row: Integer): Boolean;
+var
+  UserList: string;
+  Users: TStringList;
+  i: Integer;
+  TempStr: string;
+  Part: string;
+begin
+  Result := True;
+  UserList := GetGridValue(g_TrackedForms, Row, 4);
+  if UserList = '' then Exit;
+
+  Users := TStringList.Create;
+  try
+    TempStr := UserList;
+    while Pos(';', TempStr) > 0 do
+    begin
+      Part := Copy(TempStr, 1, Pos(';', TempStr) - 1);
+      if Trim(Part) <> '' then Users.Add(Trim(Part));
+      TempStr := Copy(TempStr, Pos(';', TempStr) + 1, Length(TempStr));
+    end;
+    if Trim(TempStr) <> '' then Users.Add(Trim(TempStr));
+
+    Result := False;
+    for i := 0 to Users.Count - 1 do
+      if LowerCase(Users[i]) = LowerCase(UserName) then
+      begin
+        Result := True;
+        Exit;
+      end;
+  finally
+    Users.Free;
+  end;
+end;
+
+procedure AddUserToNotifiedList(const Config: TTrackedFormConfig;
+  const RecId: string; const UserName: string);
+var
+  Fm: TdxForm;
+  CurrentList: string;
+begin
+  if Config.NotifiedUsersField = '' then Exit;
+  Fm := nil;
+  try
+    Fm := TdxForm.Create(Config.FormName);
+    Fm.Open;
+    Fm.GotoRecord(StrToInt(RecId));
+    if Fm.RecordCount > 0 then
+    begin
+      CurrentList := VarToStrSafe(Fm.Fields[Config.NotifiedUsersField]);
+      if CurrentList = '' then
+        CurrentList := UserName
+      else
+        CurrentList := CurrentList + '; ' + UserName;
+      Fm.Edit;
+      SafeSetField(Fm, Config.NotifiedUsersField, CurrentList);
+      Fm.Post;
+    end;
+  finally
+    if Fm <> nil then
+    begin
+      Fm.Close;
+      Fm.Free;
+    end;
+  end;
+end;
+
+procedure OnSnoozeClick(Sender: TObject);
+var
+  Btn: TButton;
+  FormName: string;
+begin
+  Btn := TButton(Sender);
+  FormName := Btn.Hint;
+
+  SnoozeForm(FormName, 60);
+
+  TForm(Btn.Parent.Parent).ModalResult := mrOk;
+  ShowMsg('Отложено', 'Оповещения для формы "' + FormName + '" отложены на 1 час.');
+end;
+
+procedure OnShowAllClick(Sender: TObject);
+var
+  Btn: TButton;
+  FormName: string;
+  i: Integer;
+  RecId: string;
+  RecIds: string;
+  FirstRecId: Integer;
+  LW: TListWindow;
+  Fm: TdxForm;
+begin
+  Btn := TButton(Sender);
+  FormName := Btn.Hint;
+  if FormName = '' then Exit;
+
+  RecIds := '';
+
+  for i := 0 to Length(g_NewRecordsList) - 1 do
+  begin
+    if Pos(FormName + '|', g_NewRecordsList[i]) = 1 then
+    begin
+      RecId := Copy(g_NewRecordsList[i], Pos('|', g_NewRecordsList[i]) + 1, Length(g_NewRecordsList[i]));
+      if RecIds <> '' then RecIds := RecIds + ';';
+      RecIds := RecIds + RecId;
+    end;
+  end;
+
+  TForm(Btn.Parent.Parent).ModalResult := mrOk;
+
+  if RecIds <> '' then
+  begin
+    FirstRecId := StrToIntDef(Trim(Copy(RecIds, 1, Pos(';', RecIds + ';') - 1)), 0);
+    if FirstRecId > 0 then
+    begin
+      LW := TListWindow.Create(FormName, vtGridOnly);
+      Fm := LW.FormView.Form;
+      Fm.Open;
+      Fm.GotoRecord(FirstRecId);
+      LW.Caption := 'Новые записи — ' + FormName;
+      LW.Buttons.ShowButtons := [pbClose];
+      LW.ShowModal;
+      LW.Free;
+    end;
+  end;
+end;
+
+function ShowRecordsDialog(const Title: string; const FormStats: array of TFormStat): Integer;
+var
+  Dialog: TForm;
+  BtnOK: TButton;
+  BtnPanel: TPanel;
+  ScrollBox: TScrollBox;
+  i: Integer;
+  BtnShowAll: TButton;
+  BtnSnooze: TButton;
+  TopPos: Integer;
+  DialogHeight: Integer;
+  GroupLabel: TLabel;
+  SummaryLabel: TLabel;
+begin
+  Result := mrOk;
+  DialogHeight := 130 + Length(FormStats) * 42;
+  if DialogHeight > 400 then DialogHeight := 400;
+  if DialogHeight < 180 then DialogHeight := 180;
+
+  Dialog := TForm.Create(nil);
+  try
+    Dialog.Caption := Title;
+    Dialog.Width := 480;
+    Dialog.Height := DialogHeight;
+    Dialog.Position := poScreenCenter;
+    Dialog.BorderStyle := bsDialog;
+    Dialog.FormStyle := fsStayOnTop;
+
+    SummaryLabel := TLabel.Create(Dialog);
+    SummaryLabel.Parent := Dialog;
+    SummaryLabel.Left := 10;
+    SummaryLabel.Top := 10;
+    SummaryLabel.Width := Dialog.Width - 30;
+    SummaryLabel.Caption := 'Новые записи по формам:';
+    SummaryLabel.Font.Style := [fsBold];
+    SummaryLabel.Font.Size := 10;
+
+    ScrollBox := TScrollBox.Create(Dialog);
+    ScrollBox.Parent := Dialog;
+    ScrollBox.Left := 10;
+    ScrollBox.Top := 35;
+    ScrollBox.Width := Dialog.Width - 30;
+    ScrollBox.Height := Dialog.Height - 95;
+    ScrollBox.BorderStyle := bsNone;
+    ScrollBox.HorzScrollBar.Visible := False;
+
+    TopPos := 3;
+
+    for i := 0 to Length(FormStats) - 1 do
+    begin
+      GroupLabel := TLabel.Create(ScrollBox);
+      GroupLabel.Parent := ScrollBox;
+      GroupLabel.Left := 5;
+      GroupLabel.Top := TopPos;
+      GroupLabel.Width := ScrollBox.Width - 20;
+      if FormStats[i].NewCount = 1 then
+        GroupLabel.Caption := FormStats[i].FormName + ' — 1 зап.'
+      else
+        GroupLabel.Caption := FormStats[i].FormName + ' — ' + IntToStr(FormStats[i].NewCount) + ' зап.';
+      GroupLabel.Font.Style := [fsBold];
+      GroupLabel.Font.Size := 9;
+      GroupLabel.Font.Color := clBlue;
+
+      TopPos := TopPos + 22;
+
+      BtnShowAll := TButton.Create(ScrollBox);
+      BtnShowAll.Parent := ScrollBox;
+      BtnShowAll.Caption := 'Перейти';
+      BtnShowAll.Left := 25;
+      BtnShowAll.Top := TopPos;
+      BtnShowAll.Width := 100;
+      BtnShowAll.Height := 22;
+      BtnShowAll.Hint := FormStats[i].FormName;
+      BtnShowAll.Font.Color := clGreen;
+      BtnShowAll.Font.Size := 8;
+      BtnShowAll.Font.Style := [fsBold];
+      BtnShowAll.OnClick := @OnShowAllClick;
+
+      BtnSnooze := TButton.Create(ScrollBox);
+      BtnSnooze.Parent := ScrollBox;
+      BtnSnooze.Caption := 'Отложить на час';
+      BtnSnooze.Left := 135;
+      BtnSnooze.Top := TopPos;
+      BtnSnooze.Width := 110;
+      BtnSnooze.Height := 22;
+      BtnSnooze.Hint := FormStats[i].FormName;
+      BtnSnooze.Font.Color := clGray;
+      BtnSnooze.Font.Size := 8;
+      BtnSnooze.OnClick := @OnSnoozeClick;
+
+      TopPos := TopPos + 28;
+    end;
+
+    BtnPanel := TPanel.Create(Dialog);
+    BtnPanel.Parent := Dialog;
+    BtnPanel.Align := alBottom;
+    BtnPanel.Height := 40;
+    BtnPanel.BevelOuter := bvNone;
+
+    BtnOK := TButton.Create(BtnPanel);
+    BtnOK.Parent := BtnPanel;
+    BtnOK.Caption := 'Закрыть';
+    BtnOK.Left := Dialog.Width - 90;
+    BtnOK.Top := 6;
+    BtnOK.Width := 75;
+    BtnOK.Height := 26;
+    BtnOK.ModalResult := mrOk;
+    BtnOK.Default := True;
+    BtnOK.Font.Size := 8;
+
+    Result := Dialog.ShowModal;
+  finally
+    Dialog.Free;
+  end;
+end;
+
+procedure CheckNewRecords;
+var
+  i, j: Integer;
+  Config: TTrackedFormConfig;
+  RecId: string;
+  NewCount: Integer;
+  FormCount: Integer;
+  CurrentUser: string;
+  NewRecordsList: array of string;
+  FormStats: array of TFormStat;
+  TitleMsg: string;
+  TrayText: string;
+  FirstFormName: string;
+  FormList: string;
+  StatIdx: Integer;
+  Found: Boolean;
+  HasAnyDialog: Boolean;
+  HasAnyTray: Boolean;
+  TotalNewCount: Integer;
+begin
+  if g_IsProcessing then Exit;
+
+  CurrentUser := GetCurrentUser();
+  FormCount := GetGridRowCount(g_TrackedForms);
+  if FormCount = 0 then Exit;
+
+  SetLength(NewRecordsList, 0);
+  SetLength(FormStats, 0);
+  FirstFormName := '';
+  TotalNewCount := 0;
+  HasAnyDialog := False;
+  HasAnyTray := False;
+
+  try
+    for i := 0 to FormCount - 1 do
+    begin
+      Config := GetTrackedFormConfig(i);
+
+      if (Config.FormName = '') or (Config.NotifiedUsersField = '') then Continue;
+      if Config.Snoozed then Continue;
+      if not IsUserInNotifyList(CurrentUser, i) then Continue;
+
+      if Config.CreatedDateField <> '' then
+        NewCount := GetNewRecordsBySQL(Config, g_LastCheckTime, CurrentUser, NewRecordsList)
+      else
+        NewCount := GetNewRecordsByFullScan(Config, CurrentUser, NewRecordsList);
+
+      if NewCount > 0 then
+      begin
+        TotalNewCount := TotalNewCount + NewCount;
+        g_TotalNotifications := g_TotalNotifications + NewCount;
+        if FirstFormName = '' then FirstFormName := Config.FormName;
+
+        Found := False;
+        for StatIdx := 0 to Length(FormStats) - 1 do
+          if FormStats[StatIdx].FormName = Config.FormName then
+          begin
+            FormStats[StatIdx].NewCount := FormStats[StatIdx].NewCount + NewCount;
+            Found := True;
+            Break;
+          end;
+
+        if not Found then
+        begin
+          StatIdx := Length(FormStats);
+          SetLength(FormStats, StatIdx + 1);
+          FormStats[StatIdx].FormName := Config.FormName;
+          FormStats[StatIdx].NewCount := NewCount;
+          FormStats[StatIdx].ShowDialog := Config.ShowDialog;
+          FormStats[StatIdx].ShowInTray := Config.ShowInTray;
+        end;
+
+        if Config.ShowDialog then HasAnyDialog := True;
+        if Config.ShowInTray then HasAnyTray := True;
+      end;
+    end;
+
+    g_LastCheckTime := Now;
+    g_TotalChecks := g_TotalChecks + 1;
+
+    if TotalNewCount > 0 then
+    begin
+      if g_SoundEnabled = 1 then
+        if (g_SoundFile <> '') and FileExists(g_SoundFile) then
+          PlaySound(g_SoundFile, 0, 1);
+
+      if HasAnyTray and (g_TrayIcon <> nil) then
+      begin
+        if TotalNewCount = 1 then
+          TrayText := 'Новая запись в форме "' + FirstFormName + '"'
+        else
+        begin
+          FormList := '';
+          for i := 0 to Length(FormStats) - 1 do
+            if FormStats[i].ShowInTray then
+            begin
+              if FormList <> '' then FormList := FormList + ', ';
+              FormList := FormList + FormStats[i].FormName;
+            end;
+          TrayText := 'Новые записи (' + IntToStr(TotalNewCount) + ') в формах: ' + FormList;
+        end;
+
+        TitleMsg := 'Новая запись';
+        if TotalNewCount > 1 then TitleMsg := 'Новые записи (' + IntToStr(TotalNewCount) + ')';
+
+        g_TrayIcon.BalloonTitle := TitleMsg;
+        g_TrayIcon.BalloonHint := TrayText;
+        g_TrayIcon.BalloonFlags := bfInfo;
+        g_TrayIcon.BalloonTimeOut := 10000;
+        g_TrayIcon.ShowBalloonHint;
+      end;
+
+      if HasAnyDialog then
+      begin
+        g_IsProcessing := True;
+        try
+          SetLength(g_NewRecordsList, Length(NewRecordsList));
+          for i := 0 to Length(NewRecordsList) - 1 do
+            g_NewRecordsList[i] := NewRecordsList[i];
+
+          if TotalNewCount = 1 then
+            TitleMsg := 'Новая запись'
+          else
+            TitleMsg := 'Новые записи (' + IntToStr(TotalNewCount) + ')';
+
+          ShowRecordsDialog(TitleMsg, FormStats);
+        finally
+          g_IsProcessing := False;
+        end;
+      end;
+
+      for i := 0 to Length(NewRecordsList) - 1 do
+      begin
+        RecId := Copy(NewRecordsList[i], Pos('|', NewRecordsList[i]) + 1, Length(NewRecordsList[i]));
+        for j := 0 to FormCount - 1 do
+        begin
+          Config := GetTrackedFormConfig(j);
+          if Pos(Config.FormName + '|', NewRecordsList[i]) = 1 then
+          begin
+            AddUserToNotifiedList(Config, RecId, CurrentUser);
+            Break;
+          end;
+        end;
+      end;
+    end;
+  finally
+    SetLength(FormStats, 0);
+  end;
+end;
+
+procedure TimerTick(Sender: TObject);
+begin
+  CheckNewRecords;
+end;
+
+procedure InitTimer;
+begin
+  if g_Timer = nil then
+  begin
+    g_Timer := TTimer.Create(nil);
+    g_Timer.Interval := g_CheckInterval * 1000;
+    g_Timer.OnTimer := @TimerTick;
+    g_Timer.Enabled := True;
+  end;
+end;
+
+procedure OnDatabaseClose(Sender: TObject);
+begin
+  g_IsProcessing := False;
+
+  if g_Timer <> nil then
+  begin
+    g_Timer.Enabled := False;
+    g_Timer.Free;
+    g_Timer := nil;
+  end;
+
+  if g_TrayIcon <> nil then
+  begin
+    g_TrayIcon.Free;
+    g_TrayIcon := nil;
+  end;
+
+  SetLength(g_NewRecordsList, 0);
+  SetLength(g_SnoozedForms, 0);
+
+  if g_OldOnDatabaseClose <> nil then
+    g_OldOnDatabaseClose(Sender);
+end;
+
+procedure NewRecordNotifier(
+  TrackedForms: Variant;
+  SoundEnabled: Variant;
+  SoundFile: Variant;
+  CheckInterval: Variant);
+begin
+  g_TrackedForms := TrackedForms;
+  g_SoundEnabled := VarToIntSafe(SoundEnabled);
+  g_SoundFile := VarToStrSafe(SoundFile);
+  g_IsProcessing := False;
+
+  g_CheckInterval := VarToIntSafe(CheckInterval);
+  if g_CheckInterval < 5 then g_CheckInterval := 5;
+  if g_CheckInterval > 3600 then g_CheckInterval := 3600;
+  if g_SoundEnabled < 0 then g_SoundEnabled := 1;
+
+  g_LastCheckTime := Now;
+  g_TotalChecks := 0;
+  g_TotalNotifications := 0;
+  SetLength(g_NewRecordsList, 0);
+  SetLength(g_SnoozedForms, 0);
+
+  g_OldOnDatabaseClose := MainWindow.OnDatabaseClose;
+  MainWindow.OnDatabaseClose := @OnDatabaseClose;
+
+  InitTrayIcon;
+  InitTimer;
+end;
+
+procedure Init;
+begin
+  g_Timer := nil;
+  g_TrayIcon := nil;
+  g_TrackedForms := null;
+  g_SoundEnabled := 1;
+  g_SoundFile := '';
+  g_CheckInterval := 30;
+  g_IsProcessing := False;
+  g_LastCheckTime := 0;
+  g_TotalChecks := 0;
+  g_TotalNotifications := 0;
+  g_OldOnDatabaseClose := nil;
+  SetLength(g_NewRecordsList, 0);
+  SetLength(g_SnoozedForms, 0);
+end;
+
+begin
+  Init;
+end.

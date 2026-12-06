@@ -165,6 +165,7 @@ Wiki: https://wiki.mydataexpress.ru/rukovodstvo_po_polzovaniu_dx:shablony#master
 | `DX_selection_extensions/Настройки CustomizationLbl_1.5.0.epas` | 1.6.0 (внутри): таблица + стиль ссылки (дефолт LabelLinkBlue_1.1: clBlue/$FF8B2D — в TColor BGR это 2 оттенка синего), clNone из `<color>` обрабатывать через ColorSafe, отложенная покраска таймером (DX переопределяет оформление после открытия формы) |
 | `DX_My_extensions/Настройки ограничений/Индивидуальная видимость_доступность компонентов.epas` | Образец ui-паттерна `<grid>` + `<component>` + `<ifgrid>` |
 | `DX_My_extensions/Оформление и темы/Закладки CustomizationBookmark.epas` | Образец grid-настроек (TabsGrid) |
+| `DX_My_extensions/Оформление и темы/Глобальная тема оформления.epas` | 1.2: ДВА действия Target=main. (1) «Глобальная тема оформления»: тема для всех форм (цепочка OnCreateForm/OnDatabaseClose/OnCreateListWindow/OnCreateReportWindow), «По умолчанию/Темная/Светлая/Моя тема»; «Моя тема» — таблица `<grid>` «Элемент -> Цвет» (за основу светлая палитра, строки переопределяют цвета таблиц и дерева); тема задаётся в параметрах либо берётся из «Настройки пользователя» (флажок); оформляет TdxGrid, TdxQueryGrid и TdxFormTree; список форм-исключений; OnPrepareCanvas/OnDrawColumnCell не трогает. (2) «Тема таблиц запросов»: отдельная тема TdxQueryGrid — «По умолчанию/Светлая/Темная/Моя тема»; «Моя тема» — такая же таблица цветов; свои список исключений и оформление окон. |
 
 Версия расширения указывается в шапке `{@module ... Version=3.1 ...@}`.
 

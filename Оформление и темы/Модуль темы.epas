@@ -1,0 +1,1712 @@
+// ═══════════════════════════════════════════════════════════
+// МОДУЛЬ ТЕМЫ ОФОРМЛЕНИЯ (ThemeModule)
+// ═══════════════════════════════════════════════════════════
+// Версия: 1.0
+// Дата: 22.08.2026
+//
+// Описание:
+//   Модуль для применения цветовых тем к формам.
+//   Поддерживает темы: "Темная", "Светлая", "По умолчанию".
+//   Тема пользователя хранится в форме "Настройки пользователя".
+//
+// Подключение:
+//   {$I ThemeModule}
+//
+// Использование:
+//   Модуль автоматически применяет тему при открытии формы.
+//   Для ручного переключения: SwitchTheme('Темная');
+//
+// Примечание:
+//   Обработчики OnPrepareCanvas и OnDrawColumnCell НЕ трогаем,
+//   так как они отвечают за раскраску строк по условиям формы.
+// ═══════════════════════════════════════════════════════════
+
+// ───────────────────────────────────────────────────────────
+// КОНСТАНТЫ
+// ───────────────────────────────────────────────────────────
+const
+  // Размеры шрифтов
+  FONT_SIZE_HEADER = 11;     // Размер шрифта заголовков таблицы
+  TREE_FONT_SIZE = 11;       // Размер шрифта дерева
+
+  // Высота строк
+  ROW_HEIGHT = 24;           // Высота строк данных в таблице
+
+  // Особый столбец
+  CUSTOM_COLUMN_NAME = '📎'; // Столбец со скрепкой (требует особой настройки)
+
+// ───────────────────────────────────────────────────────────
+// ТИПЫ ДАННЫХ
+// ───────────────────────────────────────────────────────────
+type
+  TSettingsTheme = record
+    // ── Цвета таблицы ──
+    FormBackgroundColor: TColor;        // Цвет фона формы
+    GridBackgroundColor: TColor;        // Цвет фона таблицы
+    CellTextColor: TColor;              // Цвет текста ячеек
+    HeaderTextColor: TColor;            // Цвет текста заголовков
+    GridLineColor: TColor;              // Цвет линий сетки
+    HeaderBackgroundColor: TColor;      // Цвет фона заголовков
+    AlternateRowColor: TColor;          // Цвет четных строк
+    SelectedCellColor: TColor;          // Цвет фона выделенной ячейки
+    SelectedTextColor: TColor;          // Цвет текста выделенной ячейки
+    BorderColor: TColor;                // Цвет рамки таблицы
+    HighlightRowColor: TColor;          // Цвет подсветки строки
+    InactiveSelectedColor: TColor;      // Цвет фона неактивного выделения
+    InactiveSelectedTextColor: TColor;  // Цвет текста неактивного выделения
+
+    // ── Настройки таблицы ──
+    IsFlatStyle: Boolean;               // Плоский стиль таблицы
+    GridLineStyle: TPenStyle;           // Стиль линий сетки
+
+    // ── Цвета дерева ──
+    TreeBackgroundColor: TColor;        // Цвет фона дерева
+    TreeTextColor: TColor;              // Цвет шрифта дерева
+    TreeSelectedColor: TColor;          // Цвет выделенного узла дерева
+    TreeSelectedTextColor: TColor;      // Цвет шрифта выделенного узла
+    TreeFontStyle: TFontStyles;         // Стиль шрифта дерева
+
+    // ── Название темы ──
+    ThemeName: String;                  // Название текущей темы
+  end;
+
+// ───────────────────────────────────────────────────────────
+// ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+// ───────────────────────────────────────────────────────────
+var
+  Theme: TSettingsTheme;         // Текущая тема оформления
+  IsDefaultTheme: Boolean;       // Флаг: используется ли тема по умолчанию
+
+// ───────────────────────────────────────────────────────────
+// ФУНКЦИИ
+// ───────────────────────────────────────────────────────────
+
+// Получение названия темы текущего пользователя
+function GetUserTheme: String;
+var
+  Fm: TdxForm;
+  UserID: Variant;
+begin
+  Result := 'По умолчанию';  // По умолчанию, если тема не найдена
+
+  // Получаем ID текущего пользователя
+  UserID := EvalExpr('GETVAR(''ID_USER'')', Self);
+  if VarIsNull(UserID) or VarIsEmpty(UserID) then
+    Exit;
+
+  // Открываем форму настроек
+  Fm := TdxForm.Create('Настройки пользователя');
+  try
+    Fm.Open;
+    Fm.OpenRecords('[Пользователь] = ' + VarToStr(UserID), nil, False);
+
+    if Fm.RecordCount > 0 then
+    begin
+      Fm.MoveFirst;
+      Result := Fm.AsS['Тема форм'];
+
+      // Если тема пустая — используем по умолчанию
+      if Result = '' then
+        Result := 'По умолчанию';
+    end;
+  finally
+    Fm.Free;
+  end;
+end;
+
+// Безопасный поиск столбца по имени поля (не вызывает исключение)
+function FindColumnSafe(Grid: TdxGrid; FieldName: String): TColumn;
+var
+  i: Integer;
+begin
+  Result := nil;
+
+  if Grid = nil then
+    Exit;
+
+  for i := 0 to Grid.Columns.Count - 1 do
+  begin
+    if Grid.Columns[i].Field <> nil then
+    begin
+      if Grid.Columns[i].Field.FieldName = FieldName then
+      begin
+        Result := Grid.Columns[i];
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+// ───────────────────────────────────────────────────────────
+// ЗАПОЛНЕНИЕ ТЕМ
+// ───────────────────────────────────────────────────────────
+
+// Заполнение темной темы
+procedure FillDarkTheme;
+begin
+  Theme.ThemeName := 'Темная';
+
+  // Цвета таблицы
+  Theme.FormBackgroundColor := RGBToColor(40, 40, 40);
+  Theme.GridBackgroundColor := RGBToColor(40, 40, 40);
+  Theme.CellTextColor := RGBToColor(212, 190, 152);
+  Theme.HeaderTextColor := RGBToColor(234, 105, 98);
+  Theme.GridLineColor := RGBToColor(100, 100, 100);
+  Theme.HeaderBackgroundColor := RGBToColor(60, 60, 60);
+  Theme.AlternateRowColor := RGBToColor(40, 40, 40);
+  Theme.SelectedCellColor := RGBToColor(70, 70, 70);
+  Theme.SelectedTextColor := RGBToColor(231, 138, 78);
+  Theme.BorderColor := RGBToColor(90, 83, 80);
+  Theme.HighlightRowColor := RGBToColor(65, 65, 65);
+  Theme.InactiveSelectedColor := RGBToColor(55, 55, 55);
+  Theme.InactiveSelectedTextColor := RGBToColor(200, 200, 200);
+
+  // Настройки таблицы
+  Theme.IsFlatStyle := true;
+  Theme.GridLineStyle := psDash;
+
+  // Цвета дерева
+  Theme.TreeBackgroundColor := RGBToColor(179, 179, 179);
+  Theme.TreeTextColor := RGBToColor(85, 85, 85);
+  Theme.TreeSelectedColor := RGBToColor(62, 62, 62);
+  Theme.TreeSelectedTextColor := RGBToColor(255, 255, 255);
+  Theme.TreeFontStyle := [fsBold];
+end;
+
+// Заполнение светлой темы
+procedure FillLightTheme;
+begin
+  Theme.ThemeName := 'Светлая';
+
+  // Цвета таблицы
+  Theme.FormBackgroundColor := RGBToColor(236, 249, 230);
+  Theme.GridBackgroundColor := RGBToColor(236, 249, 230);
+  Theme.CellTextColor := RGBToColor(0, 0, 0);
+  Theme.HeaderTextColor := RGBToColor(0, 0, 0);
+  Theme.GridLineColor := RGBToColor(83, 170, 40);
+  Theme.HeaderBackgroundColor := RGBToColor(128, 213, 77);
+  Theme.AlternateRowColor := RGBToColor(236, 249, 230);
+  Theme.SelectedCellColor := RGBToColor(180, 220, 150);
+  Theme.SelectedTextColor := RGBToColor(0, 0, 0);
+  Theme.BorderColor := RGBToColor(83, 170, 40);
+  Theme.HighlightRowColor := RGBToColor(200, 230, 180);
+  Theme.InactiveSelectedColor := RGBToColor(210, 235, 195);
+  Theme.InactiveSelectedTextColor := RGBToColor(50, 50, 50);
+
+  // Настройки таблицы
+  Theme.IsFlatStyle := false;
+  Theme.GridLineStyle := psInsideFrame;
+
+  // Цвета дерева
+  Theme.TreeBackgroundColor := RGBToColor(255, 255, 255);
+  Theme.TreeTextColor := RGBToColor(0, 0, 0);
+  Theme.TreeSelectedColor := RGBToColor(180, 220, 150);
+  Theme.TreeSelectedTextColor := RGBToColor(0, 0, 0);
+  Theme.TreeFontStyle := [];
+end;
+
+// Заполнение темы по умолчанию
+procedure FillDefaultTheme;
+begin
+  IsDefaultTheme := True;
+  Theme.ThemeName := 'По умолчанию';
+end;
+
+// Выбор и заполнение темы по названию
+procedure FillTheme(UserTheme: String);
+begin
+  IsDefaultTheme := False;
+
+  if UserTheme = 'Темная' then
+    FillDarkTheme
+  else if UserTheme = 'Светлая' then
+    FillLightTheme
+  else
+    FillDefaultTheme;
+end;
+
+// ───────────────────────────────────────────────────────────
+// ПРИМЕНЕНИЕ ТЕМЫ К ТАБЛИЦЕ
+// ───────────────────────────────────────────────────────────
+
+procedure ApplyGridTheme(Grid: TdxGrid);
+var
+  CustomColumn: TColumn;
+begin
+  if Grid = nil then
+    Exit;
+
+  // ── Основные цвета ──
+  Grid.Color := Theme.GridBackgroundColor;
+  Grid.Font.Color := Theme.CellTextColor;
+  Grid.GridLineColor := Theme.GridLineColor;
+  Grid.FixedColor := Theme.HeaderBackgroundColor;
+  Grid.AlternateColor := Theme.AlternateRowColor;
+  Grid.SelectedColor := Theme.SelectedCellColor;
+  Grid.SelectedTextColor := Theme.SelectedTextColor;
+  Grid.InactiveSelectedColor := Theme.InactiveSelectedColor;
+  Grid.InactiveSelectedTextColor := Theme.InactiveSelectedTextColor;
+  Grid.BorderColor := Theme.BorderColor;
+
+  // ── Стиль таблицы ──
+  Grid.Flat := Theme.IsFlatStyle;
+  Grid.GridLineStyle := Theme.GridLineStyle;
+  Grid.DefaultRowHeight := ROW_HEIGHT;
+
+  // ── Заголовки ──
+  Grid.TitleFont.Color := Theme.HeaderTextColor;
+  Grid.TitleFont.Size := FONT_SIZE_HEADER;
+  Grid.TitleFont.Style := [fsBold];
+
+  // ── Столбец со скрепкой ──
+  // Примечание: символ скрепки не наследует цвет автоматически,
+  // поэтому устанавливаем его явно через свойство колонки.
+  CustomColumn := FindColumnSafe(Grid, CUSTOM_COLUMN_NAME);
+  if CustomColumn <> nil then
+  begin
+    CustomColumn.Font.Color := Theme.CellTextColor;
+  end;
+
+  // ВАЖНО: НЕ трогаем OnPrepareCanvas и OnDrawColumnCell!
+  // Эти обработчики уже настроены в форме и отвечают
+  // за раскраску строк по условиям. Если мы их переопределим
+  // или отключим (установим в nil), раскраска перестанет работать.
+end;
+
+// ───────────────────────────────────────────────────────────
+// ПРИМЕНЕНИЕ ТЕМЫ К ДЕРЕВУ
+// ───────────────────────────────────────────────────────────
+
+procedure ApplyTreeTheme(Tree: TdxFormTree);
+begin
+  if Tree = nil then
+    Exit;
+
+  Tree.Color := Theme.TreeBackgroundColor;
+  Tree.Font.Color := Theme.TreeTextColor;
+  Tree.Font.Size := TREE_FONT_SIZE;
+  Tree.Font.Style := Theme.TreeFontStyle;
+  Tree.SelectionColor := Theme.TreeSelectedColor;
+end;
+
+// ───────────────────────────────────────────────────────────
+// ПРИМЕНЕНИЕ ТЕМЫ К ФОРМЕ
+// ───────────────────────────────────────────────────────────
+
+procedure ApplyThemeToForm(Fm: TdxForm);
+begin
+  // Если тема по умолчанию — ничего не применяем
+  if IsDefaultTheme then
+    Exit;
+
+  // Применяем к таблице
+  if Fm.Grid <> nil then
+  begin
+    ApplyGridTheme(Fm.Grid);
+    Fm.Grid.Refresh;
+  end;
+
+  // Применяем к дереву
+  if Fm.Tree <> nil then
+  begin
+    ApplyTreeTheme(Fm.Tree);
+  end;
+end;
+
+// ───────────────────────────────────────────────────────────
+// ИНИЦИАЛИЗАЦИЯ ТЕМЫ
+// ───────────────────────────────────────────────────────────
+
+procedure InitTheme(Fm: TdxForm);
+var
+  UserTheme: String;
+begin
+  UserTheme := GetUserTheme;
+  FillTheme(UserTheme);
+  ApplyThemeToForm(Fm);
+end;
+
+// Ручное переключение темы
+{procedure SwitchTheme(ThemeName: String);
+begin
+  FillTheme(ThemeName);
+  ApplyThemeToForm(Self);
+end;}
+
+// ───────────────────────────────────────────────────────────
+// ОБРАБОТЧИКИ СОБЫТИЙ ФОРМЫ
+// ───────────────────────────────────────────────────────────
+
+procedure ApplyTheme(Sender: TObject);
+begin
+  InitTheme(Self);
+end;
+
+
+
+// ============================================================
+// ПОЛЬЗОВАТЕЛЬСКИЙ МОДУЛЬ: fl_master
+// Подключается директивой {$I fl_master} в модуле ОСНОВНОЙ формы
+// (без подчинённых таблиц).
+//
+// Логирует действия формы в «Журнал изменений»:
+//   - Создание       → Добавлена: "значение" (только заполненные поля)
+//   - Редактирование → До: "..." / После: "..." (только изменённые непустые поля)
+//   - Удаление       → До: "..." / После: Удалена (только заполненные поля)
+//
+// Пустые значения полей в лог НЕ пишутся.
+//
+// Поля "ДатаВремя" и "Пользователь" заполняются самой формой
+// журнала (значения по умолчанию).
+//
+// Запись в журнал отложена через TTimer, чтобы основная форма
+// успела вернуться в стабильное состояние после Post.
+//
+// Подключение:
+//   {$I fl_master}
+//   procedure Form_Create;
+//   begin
+//     InitMasterLogger;
+//   end;
+//   begin
+//     Form_Create;
+//   end.
+// ============================================================
+
+const
+  // --- Журнал ---
+  FLM_LOG_FORM_NAME    = 'Журнал изменений';
+  FLM_LOG_MEMO_FIELD   = 'Изменения';
+  FLM_LOG_KEY_FIELD    = 'ID записи';
+  FLM_LOG_ACTION_FIELD = 'Действие';
+  FLM_LOG_FORM_FIELD   = 'Форма';
+  FLM_LOG_RECID_FIELD  = 'ЗаписьID';
+
+  // --- Отслеживаемые поля ОСНОВНОЙ формы ---
+  // Через ; без пробелов. Для lookup-полей пишется отображаемое значение.
+  FLM_TRACKED_FIELDS = 'Полное наименование изделия;Проект;Наименование ТМЦ;Ед. изм.';
+
+type
+  TMFieldSnapshot = record
+    FieldName:   String;
+    OldValueStr: String;
+  end;
+
+  TPendingLog = record
+    ActionType:  String;
+    MainLogText: String;
+    FormCaption: String;
+    RecId:       Integer;
+    Valid:       Boolean;
+  end;
+
+  TMasterLoggerData = record
+    Fm:              TdxForm;
+    Skip:            Boolean;
+    WasInsert:       Boolean;
+    Snapshots:       array of TMFieldSnapshot;
+    OldBeforeEdit:   TNotifyEvent;
+    OldBeforePost:   TNotifyEvent;
+    OldAfterPost:    TNotifyEvent;
+    OldAfterDelete:  TNotifyEvent;
+    OldBeforeInsert: TNotifyEvent;
+    OldAfterOpen:    TNotifyEvent;
+  end;
+
+var
+  FLM_LoggerArr:  array of TMasterLoggerData;
+  FLM_PendingLog: TPendingLog;
+  FLM_LogTimer:   TTimer;
+
+// ------------------------------------------------------------
+// ВСПОМОГАТЕЛЬНЫЕ
+// ------------------------------------------------------------
+
+function FLM_FindLoggerData(AForm: TObject): Integer;
+var
+  i: Integer;
+begin
+  Result := -1;
+  for i := High(FLM_LoggerArr) downto 0 do
+    if (FLM_LoggerArr[i].Fm = AForm) and not FLM_LoggerArr[i].Skip then
+    begin
+      Result := i;
+      Exit;
+    end;
+end;
+
+function VarToStrSafe(V: Variant): String;
+begin
+  Result := '';
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+      Result := VarToStr(V);
+  except
+    Result := '';
+  end;
+end;
+
+function FLM_GetRawValue(Fm: TdxForm; const FieldName: String): Variant;
+begin
+  Result := Null;
+  if (Fm = nil) or (FieldName = '') then Exit;
+  try
+    Result := Fm.Fields[FieldName];
+  except
+    Result := Null;
+  end;
+end;
+
+// Отображаемое значение поля (для lookup — через форму-источник)
+function FLM_GetFieldDisplayValue(Fm: TdxForm; const FieldName: String): String;
+var
+  Comp:   TComponent;
+  Lcb:    TdxLookupComboBox;
+  KeyVal: Variant;
+  SrcFm:  TdxForm;
+begin
+  Result := '';
+  if (Fm = nil) or (FieldName = '') then Exit;
+
+  Comp := nil;
+  try
+    Comp := Fm.FindComponentByFieldName(FieldName);
+  except
+    Comp := nil;
+  end;
+
+  if (Comp = nil) or not (Comp is TdxLookupComboBox) then
+  begin
+    Result := VarToStrSafe(FLM_GetRawValue(Fm, FieldName));
+    Exit;
+  end;
+
+  Lcb := TdxLookupComboBox(Comp);
+
+  KeyVal := FLM_GetRawValue(Fm, FieldName);
+  if VarIsNull(KeyVal) or VarIsEmpty(KeyVal) then
+  begin
+    Result := '';
+    Exit;
+  end;
+
+  SrcFm := nil;
+  try
+    SrcFm := TdxForm.Create(Lcb.SourceFormName);
+    try
+      SrcFm.OpenRecord(KeyVal);
+      if SrcFm.RecordCount > 0 then
+        Result := VarToStrSafe(SrcFm.Fields[Lcb.SourceFieldName])
+      else
+        Result := VarToStrSafe(KeyVal);
+    except
+      Result := VarToStrSafe(KeyVal);
+    end;
+  except
+    Result := VarToStrSafe(KeyVal);
+  end;
+
+  if SrcFm <> nil then
+  begin
+    SrcFm.Close;
+    SrcFm.Free;
+  end;
+end;
+
+// ------------------------------------------------------------
+// СНИМОК ПОЛЕЙ
+// ------------------------------------------------------------
+
+procedure FLM_TakeSnapshot(n: Integer);
+var
+  Data: TMasterLoggerData;
+  SL:   TStringList;
+  i:    Integer;
+begin
+  Data := FLM_LoggerArr[n];
+
+  SL := TStringList.Create;
+  try
+    SL.Delimiter       := ';';
+    SL.StrictDelimiter := True;
+    SL.DelimitedText   := FLM_TRACKED_FIELDS;
+
+    SetLength(Data.Snapshots, SL.Count);
+    for i := 0 to SL.Count - 1 do
+    begin
+      Data.Snapshots[i].FieldName := Trim(SL[i]);
+      Data.Snapshots[i].OldValueStr :=
+        FLM_GetFieldDisplayValue(Data.Fm, Data.Snapshots[i].FieldName);
+    end;
+  finally
+    SL.Free;
+  end;
+
+  FLM_LoggerArr[n] := Data;
+end;
+
+// ------------------------------------------------------------
+// ФОРМИРОВАНИЕ ТЕКСТА ЛОГА
+// ------------------------------------------------------------
+
+// Изменённые поля при РЕДАКТИРОВАНИИ: До / После
+// Пустые значения (Old="" и New="") НЕ пишутся
+function FLM_BuildChanges(n: Integer): String;
+var
+  Data:    TMasterLoggerData;
+  i:       Integer;
+  OldStr, NewStr: String;
+begin
+  Result := '';
+  Data := FLM_LoggerArr[n];
+
+  for i := 0 to High(Data.Snapshots) do
+  begin
+    OldStr := Data.Snapshots[i].OldValueStr;
+    NewStr := FLM_GetFieldDisplayValue(Data.Fm, Data.Snapshots[i].FieldName);
+
+    // Если оба пустые — пропускаем
+    if (OldStr = '') and (NewStr = '') then
+      Continue;
+
+    if OldStr <> NewStr then
+    begin
+      if Result <> '' then
+        Result := Result + #13#10;
+
+      if (OldStr = '') and (NewStr <> '') then
+        Result := Result + 'Добавлена: "' + NewStr + '"'
+      else if (OldStr <> '') and (NewStr = '') then
+        Result := Result + 'Удалено: "' + OldStr + '"'
+      else
+        Result := Result +
+          'До: "' + OldStr + '"' + #13#10 +
+          'После: "' + NewStr + '"';
+    end;
+  end;
+end;
+
+// Текущие значения всех полей при СОЗДАНИИ
+// Пустые значения НЕ пишутся
+function FLM_BuildCurrentFields(n: Integer): String;
+var
+  Data: TMasterLoggerData;
+  SL:   TStringList;
+  i:    Integer;
+  FieldValue: String;
+begin
+  Result := '';
+  Data := FLM_LoggerArr[n];
+
+  SL := TStringList.Create;
+  try
+    SL.Delimiter       := ';';
+    SL.StrictDelimiter := True;
+    SL.DelimitedText   := FLM_TRACKED_FIELDS;
+
+    for i := 0 to SL.Count - 1 do
+    begin
+      if Trim(SL[i]) = '' then Continue;
+      FieldValue := FLM_GetFieldDisplayValue(Data.Fm, Trim(SL[i]));
+
+      // Пустые значения пропускаем
+      if FieldValue = '' then Continue;
+
+      if Result <> '' then
+        Result := Result + #13#10;
+      Result := Result + 'Добавлена: "' + FieldValue + '"';
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+// Значения полей при УДАЛЕНИИ: До: "..." / После: Удалена
+// Пустые значения НЕ пишутся
+function FLM_BuildBeforeDelete(n: Integer): String;
+var
+  Data: TMasterLoggerData;
+  SL:   TStringList;
+  i:    Integer;
+  FieldValue: String;
+begin
+  Result := '';
+  Data := FLM_LoggerArr[n];
+
+  SL := TStringList.Create;
+  try
+    SL.Delimiter       := ';';
+    SL.StrictDelimiter := True;
+    SL.DelimitedText   := FLM_TRACKED_FIELDS;
+
+    for i := 0 to SL.Count - 1 do
+    begin
+      if Trim(SL[i]) = '' then Continue;
+      FieldValue := FLM_GetFieldDisplayValue(Data.Fm, Trim(SL[i]));
+
+      // Пустые значения пропускаем
+      if FieldValue = '' then Continue;
+
+      if Result <> '' then
+        Result := Result + #13#10;
+
+      Result := Result +
+        'До: "' + FieldValue + '"' + #13#10 +
+        'После: Удалена';
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ОТЛОЖЕННАЯ ЗАПИСЬ В ЖУРНАЛ
+// ------------------------------------------------------------
+
+procedure FLM_DoWriteToLog;
+var
+  LogFm: TdxForm;
+begin
+  if not FLM_PendingLog.Valid then Exit;
+
+  LogFm := nil;
+  try
+    LogFm := TdxForm.Create(FLM_LOG_FORM_NAME);
+    LogFm.Open;
+    LogFm.Append;
+
+    LogFm.Fields[FLM_LOG_KEY_FIELD] := FLM_PendingLog.RecId;
+    if FLM_LOG_ACTION_FIELD <> '' then
+      LogFm.Fields[FLM_LOG_ACTION_FIELD] := FLM_PendingLog.ActionType;
+    if FLM_LOG_FORM_FIELD <> '' then
+      LogFm.Fields[FLM_LOG_FORM_FIELD] := FLM_PendingLog.FormCaption;
+    if FLM_LOG_RECID_FIELD <> '' then
+      LogFm.Fields[FLM_LOG_RECID_FIELD] := FLM_PendingLog.RecId;
+    if FLM_LOG_MEMO_FIELD <> '' then
+      LogFm.Fields[FLM_LOG_MEMO_FIELD] := FLM_PendingLog.MainLogText;
+
+    LogFm.Post;
+  except
+  finally
+    if LogFm <> nil then
+    begin
+      LogFm.Close;
+      LogFm.Free;
+    end;
+    FLM_PendingLog.Valid := False;
+  end;
+end;
+
+procedure FLM_LogTimerTick(Sender: TObject);
+begin
+  TTimer(Sender).Enabled := False;
+  FLM_DoWriteToLog;
+end;
+
+procedure FLM_QueueLog(Fm: TdxForm; const ActionType, MainLogText: String);
+begin
+  FLM_PendingLog.Valid       := True;
+  FLM_PendingLog.ActionType  := ActionType;
+  FLM_PendingLog.MainLogText := MainLogText;
+  FLM_PendingLog.FormCaption := Fm.FormCaption;
+  FLM_PendingLog.RecId       := Fm.RecId;
+
+  if FLM_LogTimer = nil then
+  begin
+    FLM_LogTimer := TTimer.Create(nil);
+    FLM_LogTimer.Interval := 150;
+    FLM_LogTimer.OnTimer  := @FLM_LogTimerTick;
+  end;
+  FLM_LogTimer.Enabled := False;
+  FLM_LogTimer.Enabled := True;
+end;
+
+// ------------------------------------------------------------
+// ОБРАБОТЧИКИ СОБЫТИЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure FLM_AfterOpen(Sender: TObject);
+var
+  n:    Integer;
+  Data: TMasterLoggerData;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+
+  if Data.OldAfterOpen <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterOpen(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+
+  FLM_TakeSnapshot(n);
+end;
+
+procedure FLM_BeforeInsert(Sender: TObject);
+var
+  n:    Integer;
+  Data: TMasterLoggerData;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+  Data.WasInsert := True;
+  FLM_LoggerArr[n] := Data;
+
+  if Data.OldBeforeInsert <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforeInsert(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLM_BeforeEdit(Sender: TObject);
+var
+  n:    Integer;
+  Data: TMasterLoggerData;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+  Data.WasInsert := False;
+  FLM_LoggerArr[n] := Data;
+
+  if Data.OldBeforeEdit <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforeEdit(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+
+  // Снимок делаем только если его ещё нет
+  if Length(Data.Snapshots) = 0 then
+    FLM_TakeSnapshot(n);
+end;
+
+procedure FLM_BeforePost(Sender: TObject);
+var
+  n:    Integer;
+  Data: TMasterLoggerData;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+  if Data.OldBeforePost <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforePost(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLM_AfterPost(Sender: TObject);
+var
+  n:            Integer;
+  Data:         TMasterLoggerData;
+  ActionType:   String;
+  MainLogText:  String;
+  HasChanges:   Boolean;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+
+  if Data.WasInsert then
+  begin
+    ActionType  := 'Создание';
+    MainLogText := FLM_BuildCurrentFields(n);
+  end
+  else
+  begin
+    ActionType  := 'Редактирование';
+    MainLogText := FLM_BuildChanges(n);
+  end;
+
+  // Проверяем, есть ли изменения
+  HasChanges := Data.WasInsert or (MainLogText <> '');
+
+  if HasChanges then
+    FLM_QueueLog(Data.Fm, ActionType, MainLogText);
+  // иначе — не пишем
+
+  Data.WasInsert := False;
+  SetLength(Data.Snapshots, 0);
+  FLM_LoggerArr[n] := Data;
+
+  if Data.OldAfterPost <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterPost(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLM_AfterDelete(Sender: TObject);
+var
+  n:           Integer;
+  Data:        TMasterLoggerData;
+  MainLogText: String;
+begin
+  n := FLM_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+  MainLogText := FLM_BuildBeforeDelete(n);
+
+  FLM_QueueLog(Data.Fm, 'Удаление', MainLogText);
+
+  if Data.OldAfterDelete <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterDelete(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ИНИЦИАЛИЗАЦИЯ / ЗАВЕРШЕНИЕ
+// ------------------------------------------------------------
+
+procedure InitMasterLogger;
+var
+  Data: TMasterLoggerData;
+  n:    Integer;
+begin
+  if Self = nil then Exit;
+  if FLM_FindLoggerData(Self) >= 0 then Exit;
+
+  Data.Fm              := Self;
+  Data.Skip            := False;
+  Data.WasInsert       := False;
+
+  Data.OldBeforeEdit   := Self.OnBeforeEdit;
+  Data.OldBeforePost   := Self.OnBeforePost;
+  Data.OldAfterPost    := Self.OnAfterPost;
+  Data.OldAfterDelete  := Self.OnAfterDelete;
+  Data.OldBeforeInsert := Self.OnBeforeInsert;
+  Data.OldAfterOpen    := Self.OnAfterOpen;
+
+  Self.OnBeforeEdit   := @FLM_BeforeEdit;
+  Self.OnBeforePost   := @FLM_BeforePost;
+  Self.OnAfterPost    := @FLM_AfterPost;
+  Self.OnAfterDelete  := @FLM_AfterDelete;
+  Self.OnBeforeInsert := @FLM_BeforeInsert;
+  Self.OnAfterOpen    := @FLM_AfterOpen;
+
+  n := Length(FLM_LoggerArr);
+  SetLength(FLM_LoggerArr, n + 1);
+  FLM_LoggerArr[n] := Data;
+end;
+
+procedure DoneMasterLogger;
+var
+  n:    Integer;
+  Data: TMasterLoggerData;
+begin
+  if Self = nil then Exit;
+  n := FLM_FindLoggerData(Self);
+  if n < 0 then Exit;
+
+  Data := FLM_LoggerArr[n];
+
+  Self.OnBeforeEdit   := Data.OldBeforeEdit;
+  Self.OnBeforePost   := Data.OldBeforePost;
+  Self.OnAfterPost    := Data.OldAfterPost;
+  Self.OnAfterDelete  := Data.OldAfterDelete;
+  Self.OnBeforeInsert := Data.OldBeforeInsert;
+  Self.OnAfterOpen    := Data.OldAfterOpen;
+
+  SetLength(Data.Snapshots, 0);
+  Data.Skip := True;
+  FLM_LoggerArr[n] := Data;
+
+  if FLM_LogTimer <> nil then
+  begin
+    FLM_LogTimer.Enabled := False;
+    FLM_LogTimer.Free;
+    FLM_LogTimer := nil;
+  end;
+end;
+
+
+// ============================================================
+// ПОЛЬЗОВАТЕЛЬСКИЙ МОДУЛЬ: fl_slave
+// Подключается директивой {$I fl_slave} в модуле формы
+// "Спецификация", у которой есть подчинённая Detail-форма
+// "Состав спецификации".
+//
+// Логирует:
+//   - действия основной формы → текстовый лог в "Изменения"
+//   - снимок подчинённой формы "До"    → Таблица_До
+//   - снимок подчинённой формы "После" → Таблица_После
+//
+// Если при сохранении НЕТ изменений ни по основной, ни по
+// подчинённой форме — запись в журнал НЕ создаётся.
+//
+// Если изменения ТОЛЬКО по подчинённой форме — в "Изменения"
+// пишутся текущие значения полей основной формы (для идентификации).
+//
+// В подчинённые таблицы журнала пишутся ОТОБРАЖАЕМЫЕ ЗНАЧЕНИЯ полей
+// (не ID). Формат строки: "Поле1: значение1 | Поле2: значение2 | ..."
+//
+// Запись в журнал отложена через TTimer, чтобы основная форма
+// успела вернуться в стабильное состояние после Post.
+//
+// Подключение:
+//   {$I fl_slave}
+//   procedure Form_Create;
+//   begin
+//     InitSlaveLogger;
+//   end;
+//   begin
+//     Form_Create;
+//   end.
+// ============================================================
+
+const
+  FLS_LOG_FORM_NAME    = 'Журнал изменений';
+  FLS_LOG_MEMO_FIELD   = 'Изменения';
+  FLS_LOG_KEY_FIELD    = 'ID записи';
+  FLS_LOG_ACTION_FIELD = 'Действие';
+  FLS_LOG_FORM_FIELD   = 'Форма';
+  FLS_LOG_RECID_FIELD  = 'ЗаписьID';
+
+  FLS_TRACKED_FIELDS   = 'Изделие;Наименование спецификации';
+
+  FLS_DETAIL_FORM_NAME = 'Состав спецификации';
+
+  FLS_DETAIL_TRACKED_FIELDS =
+    'Изготавливаемые компоненты;' +
+    'Покупные компоненты;' +
+    'Ед. изм.;' +
+    'Количество';
+
+  FLS_LOG_TABLE_MEMO_FIELD = 'Значение полей';
+
+type
+  TMainFieldSnapshot = record
+    FieldName:       String;
+    OldDisplayValue: String;
+  end;
+
+  TDetailRowSnapshot = record
+    Text: String;
+  end;
+
+  TPendingLog = record
+    ActionType:      String;
+    MainLogText:     String;
+    FormCaption:     String;
+    RecId:           Integer;
+    SnapshotsBefore: array of TDetailRowSnapshot;
+    SnapshotsAfter:  array of TDetailRowSnapshot;
+    Valid:           Boolean;
+  end;
+
+  TSlaveLoggerData = record
+    Fm:              TdxForm;
+    Skip:            Boolean;
+    WasInsert:       Boolean;
+    MainSnapshots:   array of TMainFieldSnapshot;
+    SnapshotsBefore: array of TDetailRowSnapshot;
+    SnapshotsAfter:  array of TDetailRowSnapshot;
+    OldBeforeEdit:   TNotifyEvent;
+    OldBeforePost:   TNotifyEvent;
+    OldAfterPost:    TNotifyEvent;
+    OldAfterDelete:  TNotifyEvent;
+    OldBeforeInsert: TNotifyEvent;
+    OldAfterOpen:    TNotifyEvent;
+  end;
+
+var
+  FLS_LoggerArr:  array of TSlaveLoggerData;
+  FLS_PendingLog: TPendingLog;
+  FLS_LogTimer:   TTimer;
+
+// ------------------------------------------------------------
+// ВСПОМОГАТЕЛЬНЫЕ
+// ------------------------------------------------------------
+
+function FLS_FindLoggerData(AForm: TObject): Integer;
+var
+  i: Integer;
+begin
+  Result := -1;
+  for i := High(FLS_LoggerArr) downto 0 do
+    if (FLS_LoggerArr[i].Fm = AForm) and not FLS_LoggerArr[i].Skip then
+    begin
+      Result := i;
+      Exit;
+    end;
+end;
+
+function FLS_GetRawValue(Fm: TdxForm; const FieldName: String): Variant;
+begin
+  Result := Null;
+  if (Fm = nil) or (FieldName = '') then Exit;
+  try
+    Result := Fm.Fields[FieldName];
+  except
+    Result := Null;
+  end;
+end;
+
+function VarToStrSafe(V: Variant): String;
+begin
+  Result := '';
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+      Result := VarToStr(V);
+  except
+    Result := '';
+  end;
+end;
+
+function FLS_GetDisplayValue(Fm: TdxForm; const FieldName: String): String;
+var
+  Comp:   TComponent;
+  Lcb:    TdxLookupComboBox;
+  KeyVal: Variant;
+  SrcFm:  TdxForm;
+begin
+  Result := '';
+  if (Fm = nil) or (FieldName = '') then Exit;
+
+  Comp := nil;
+  try
+    Comp := Fm.FindComponentByFieldName(FieldName);
+  except
+    Comp := nil;
+  end;
+
+  if (Comp = nil) or not (Comp is TdxLookupComboBox) then
+  begin
+    Result := VarToStrSafe(FLS_GetRawValue(Fm, FieldName));
+    Exit;
+  end;
+
+  Lcb := TdxLookupComboBox(Comp);
+
+  KeyVal := FLS_GetRawValue(Fm, FieldName);
+  if VarIsNull(KeyVal) or VarIsEmpty(KeyVal) then
+  begin
+    Result := '';
+    Exit;
+  end;
+
+  SrcFm := nil;
+  try
+    SrcFm := TdxForm.Create(Lcb.SourceFormName);
+    try
+      SrcFm.OpenRecord(KeyVal);
+      if SrcFm.RecordCount > 0 then
+        Result := VarToStrSafe(SrcFm.Fields[Lcb.SourceFieldName])
+      else
+        Result := VarToStrSafe(KeyVal);
+    except
+      Result := VarToStrSafe(KeyVal);
+    end;
+  except
+    Result := VarToStrSafe(KeyVal);
+  end;
+
+  if SrcFm <> nil then
+  begin
+    SrcFm.Close;
+    SrcFm.Free;
+  end;
+end;
+
+// Сравнение двух снимков подчинённой формы
+function FLS_DetailSnapshotsEqual(
+  const A, B: array of TDetailRowSnapshot): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  if Length(A) <> Length(B) then Exit;
+  for i := 0 to High(A) do
+    if A[i].Text <> B[i].Text then Exit;
+  Result := True;
+end;
+
+// ------------------------------------------------------------
+// СНИМОК ОСНОВНОЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure FLS_TakeMainSnapshot(n: Integer);
+var
+  Data: TSlaveLoggerData;
+  SL:   TStringList;
+  i:    Integer;
+begin
+  Data := FLS_LoggerArr[n];
+
+  SL := TStringList.Create;
+  try
+    SL.Delimiter       := ';';
+    SL.StrictDelimiter := True;
+    SL.DelimitedText   := FLS_TRACKED_FIELDS;
+
+    SetLength(Data.MainSnapshots, SL.Count);
+    for i := 0 to SL.Count - 1 do
+    begin
+      Data.MainSnapshots[i].FieldName := Trim(SL[i]);
+      Data.MainSnapshots[i].OldDisplayValue :=
+        FLS_GetDisplayValue(Data.Fm, Data.MainSnapshots[i].FieldName);
+    end;
+  finally
+    SL.Free;
+  end;
+
+  FLS_LoggerArr[n] := Data;
+end;
+
+// ------------------------------------------------------------
+// СНИМОК ПОДЧИНЁННОЙ ФОРМЫ
+// ------------------------------------------------------------
+
+function FLS_TakeDetailSnapshot(Fm: TdxForm): array of TDetailRowSnapshot;
+var
+  DetailFm: TdxForm;
+  Res:      array of TDetailRowSnapshot;
+  SL:       TStringList;
+  j:        Integer;
+  RowText:  String;
+  i:        Integer;
+  FieldName, FieldValue: String;
+begin
+  SetLength(Res, 0);
+
+  DetailFm := nil;
+  try
+    DetailFm := Fm.Forms[FLS_DETAIL_FORM_NAME];
+    if DetailFm = nil then
+    begin
+      Result := Res;
+      Exit;
+    end;
+
+    if not DetailFm.Opened then
+      DetailFm.Open;
+
+    SL := TStringList.Create;
+    try
+      SL.Delimiter       := ';';
+      SL.StrictDelimiter := True;
+      SL.DelimitedText   := FLS_DETAIL_TRACKED_FIELDS;
+
+      if DetailFm.RecordCount > 0 then
+      begin
+        DetailFm.MoveFirst;
+        while not DetailFm.EOF do
+        begin
+          SetLength(Res, Length(Res) + 1);
+          j := High(Res);
+
+          RowText := '';
+          for i := 0 to SL.Count - 1 do
+          begin
+            FieldName := Trim(SL[i]);
+            if FieldName = '' then Continue;
+
+            FieldValue := FLS_GetDisplayValue(DetailFm, FieldName);
+
+            if RowText <> '' then
+              RowText := RowText + ' | ';
+            RowText := RowText + FieldName + ': ' + FieldValue;
+          end;
+
+          Res[j].Text := RowText;
+
+          DetailFm.MoveNext;
+        end;
+      end;
+    finally
+      SL.Free;
+    end;
+  except
+  end;
+
+  Result := Res;
+end;
+
+// ------------------------------------------------------------
+// ФОРМИРОВАНИЕ ТЕКСТОВОГО ЛОГА
+// ------------------------------------------------------------
+
+function FLS_BuildChanges(n: Integer): String;
+var
+  Data:    TSlaveLoggerData;
+  i:       Integer;
+  OldStr, NewStr: String;
+begin
+  Result := '';
+  Data := FLS_LoggerArr[n];
+
+  for i := 0 to High(Data.MainSnapshots) do
+  begin
+    OldStr := Data.MainSnapshots[i].OldDisplayValue;
+    NewStr := FLS_GetDisplayValue(Data.Fm, Data.MainSnapshots[i].FieldName);
+
+    if OldStr <> NewStr then
+    begin
+      if Result <> '' then
+        Result := Result + #13#10;
+      Result := Result + '  • ' + Data.MainSnapshots[i].FieldName + ':' + #13#10 +
+        '    До: "' + OldStr + '"' + #13#10 +
+        '    После: "' + NewStr + '"';
+    end;
+  end;
+end;
+
+function FLS_BuildCurrentFields(n: Integer): String;
+var
+  Data: TSlaveLoggerData;
+  SL:   TStringList;
+  i:    Integer;
+  FieldName, FieldValue: String;
+begin
+  Result := '';
+  Data := FLS_LoggerArr[n];
+
+  SL := TStringList.Create;
+  try
+    SL.Delimiter       := ';';
+    SL.StrictDelimiter := True;
+    SL.DelimitedText   := FLS_TRACKED_FIELDS;
+
+    for i := 0 to SL.Count - 1 do
+    begin
+      FieldName := Trim(SL[i]);
+      if FieldName = '' then Continue;
+      FieldValue := FLS_GetDisplayValue(Data.Fm, FieldName);
+      if Result <> '' then
+        Result := Result + #13#10;
+      Result := Result + '  • ' + FieldName + ': "' + FieldValue + '"';
+    end;
+  finally
+    SL.Free;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ЗАПОЛНЕНИЕ ПОДЧИНЁННОЙ ФОРМЫ ЖУРНАЛА
+// ------------------------------------------------------------
+
+procedure FLS_FillLogDetail(DetailFm: TdxForm;
+  Snapshots: array of TDetailRowSnapshot);
+var
+  j: Integer;
+begin
+  if (DetailFm = nil) or (Length(Snapshots) = 0) then Exit;
+
+  for j := 0 to High(Snapshots) do
+  begin
+    try
+      DetailFm.Append;
+      DetailFm.Fields[FLS_LOG_TABLE_MEMO_FIELD] := Snapshots[j].Text;
+      DetailFm.Post;
+    except
+    end;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ОТЛОЖЕННАЯ ЗАПИСЬ В ЖУРНАЛ
+// ------------------------------------------------------------
+
+procedure FLS_DoWriteToLog;
+var
+  LogFm:        TdxForm;
+  DetailBefore: TdxForm;
+  DetailAfter:  TdxForm;
+begin
+  if not FLS_PendingLog.Valid then Exit;
+
+  LogFm := nil;
+  try
+    LogFm := TdxForm.Create(FLS_LOG_FORM_NAME);
+    LogFm.Open;
+    LogFm.Append;
+
+    LogFm.Fields[FLS_LOG_KEY_FIELD] := FLS_PendingLog.RecId;
+    if FLS_LOG_ACTION_FIELD <> '' then
+      LogFm.Fields[FLS_LOG_ACTION_FIELD] := FLS_PendingLog.ActionType;
+    if FLS_LOG_FORM_FIELD <> '' then
+      LogFm.Fields[FLS_LOG_FORM_FIELD] := FLS_PendingLog.FormCaption;
+    if FLS_LOG_RECID_FIELD <> '' then
+      LogFm.Fields[FLS_LOG_RECID_FIELD] := FLS_PendingLog.RecId;
+    if FLS_LOG_MEMO_FIELD <> '' then
+      LogFm.Fields[FLS_LOG_MEMO_FIELD] := FLS_PendingLog.MainLogText;
+
+    DetailBefore := nil;
+    DetailAfter  := nil;
+    if LogFm.FormCount > 0 then DetailBefore := LogFm.FormByIndex[0];
+    if LogFm.FormCount > 1 then DetailAfter  := LogFm.FormByIndex[1];
+
+    if (FLS_PendingLog.ActionType <> 'Создание') and
+       (DetailBefore <> nil) and
+       (Length(FLS_PendingLog.SnapshotsBefore) > 0) then
+      FLS_FillLogDetail(DetailBefore, FLS_PendingLog.SnapshotsBefore);
+
+    if (FLS_PendingLog.ActionType <> 'Удаление') and
+       (DetailAfter <> nil) and
+       (Length(FLS_PendingLog.SnapshotsAfter) > 0) then
+      FLS_FillLogDetail(DetailAfter, FLS_PendingLog.SnapshotsAfter);
+
+    LogFm.Post;
+  except
+  finally
+    if LogFm <> nil then
+    begin
+      LogFm.Close;
+      LogFm.Free;
+    end;
+    FLS_PendingLog.Valid := False;
+    SetLength(FLS_PendingLog.SnapshotsBefore, 0);
+    SetLength(FLS_PendingLog.SnapshotsAfter, 0);
+  end;
+end;
+
+procedure FLS_LogTimerTick(Sender: TObject);
+begin
+  TTimer(Sender).Enabled := False;
+  FLS_DoWriteToLog;
+end;
+
+procedure FLS_QueueLog(Fm: TdxForm; const ActionType, MainLogText: String;
+  n: Integer);
+var
+  Data: TSlaveLoggerData;
+begin
+  Data := FLS_LoggerArr[n];
+
+  FLS_PendingLog.Valid           := True;
+  FLS_PendingLog.ActionType      := ActionType;
+  FLS_PendingLog.MainLogText     := MainLogText;
+  FLS_PendingLog.FormCaption     := Fm.FormCaption;
+  FLS_PendingLog.RecId           := Fm.RecId;
+  FLS_PendingLog.SnapshotsBefore := Data.SnapshotsBefore;
+  FLS_PendingLog.SnapshotsAfter  := Data.SnapshotsAfter;
+
+  if FLS_LogTimer = nil then
+  begin
+    FLS_LogTimer := TTimer.Create(nil);
+    FLS_LogTimer.Interval := 150;
+    FLS_LogTimer.OnTimer  := @FLS_LogTimerTick;
+  end;
+  FLS_LogTimer.Enabled := False;
+  FLS_LogTimer.Enabled := True;
+end;
+
+// ------------------------------------------------------------
+// ОБРАБОТЧИКИ СОБЫТИЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure FLS_AfterOpen(Sender: TObject);
+var
+  n:    Integer;
+  Data: TSlaveLoggerData;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+
+  if Data.OldAfterOpen <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterOpen(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+
+  FLS_TakeMainSnapshot(n);
+  Data := FLS_LoggerArr[n];
+  Data.SnapshotsBefore := FLS_TakeDetailSnapshot(Data.Fm);
+  FLS_LoggerArr[n] := Data;
+end;
+
+procedure FLS_BeforeInsert(Sender: TObject);
+var
+  n:    Integer;
+  Data: TSlaveLoggerData;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+  Data.WasInsert := True;
+  FLS_LoggerArr[n] := Data;
+
+  if Data.OldBeforeInsert <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforeInsert(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLS_BeforeEdit(Sender: TObject);
+var
+  n:    Integer;
+  Data: TSlaveLoggerData;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+  Data.WasInsert := False;
+  FLS_LoggerArr[n] := Data;
+
+  if Data.OldBeforeEdit <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforeEdit(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+
+  // Снимок делаем только если его ещё нет
+  if Length(Data.MainSnapshots) = 0 then
+  begin
+    FLS_TakeMainSnapshot(n);
+    Data := FLS_LoggerArr[n];
+    Data.SnapshotsBefore := FLS_TakeDetailSnapshot(Data.Fm);
+    FLS_LoggerArr[n] := Data;
+  end;
+end;
+
+procedure FLS_BeforePost(Sender: TObject);
+var
+  n:    Integer;
+  Data: TSlaveLoggerData;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+  if Data.OldBeforePost <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldBeforePost(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLS_AfterPost(Sender: TObject);
+var
+  n:             Integer;
+  Data:          TSlaveLoggerData;
+  ActionType:    String;
+  MainLogText:   String;
+  HasChanges:    Boolean;
+  DetailChanged: Boolean;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+
+  if Data.WasInsert then
+  begin
+    ActionType  := 'Создание';
+    MainLogText := FLS_BuildCurrentFields(n);
+  end
+  else
+  begin
+    ActionType  := 'Редактирование';
+    MainLogText := FLS_BuildChanges(n);
+  end;
+
+  // Обновляем снимок "После"
+  Data.SnapshotsAfter := FLS_TakeDetailSnapshot(Data.Fm);
+  FLS_LoggerArr[n] := Data;
+
+  // Проверяем, есть ли изменения
+  HasChanges    := False;
+  DetailChanged := False;
+
+  if Data.WasInsert then
+    HasChanges := True   // создание — всегда есть изменения
+  else
+  begin
+    // 1. Изменения по основной форме?
+    if MainLogText <> '' then
+      HasChanges := True;
+
+    // 2. Изменения по подчинённой форме?
+    if not FLS_DetailSnapshotsEqual(Data.SnapshotsBefore, Data.SnapshotsAfter) then
+    begin
+      DetailChanged := True;
+      HasChanges := True;
+    end;
+
+    // Если изменений по основной форме НЕТ, но есть по подчинённой —
+    // заполняем MainLogText текущими значениями основной формы
+    if DetailChanged and (MainLogText = '') then
+      MainLogText := FLS_BuildCurrentFields(n);
+  end;
+
+  if HasChanges then
+    FLS_QueueLog(Data.Fm, ActionType, MainLogText, n);
+
+  Data.WasInsert := False;
+  SetLength(Data.MainSnapshots, 0);
+  FLS_LoggerArr[n] := Data;
+
+  if Data.OldAfterPost <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterPost(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+procedure FLS_AfterDelete(Sender: TObject);
+var
+  n:           Integer;
+  Data:        TSlaveLoggerData;
+  MainLogText: String;
+begin
+  n := FLS_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+  MainLogText := FLS_BuildCurrentFields(n);
+
+  SetLength(Data.SnapshotsAfter, 0);
+  FLS_LoggerArr[n] := Data;
+
+  // Удаление — всегда пишем
+  FLS_QueueLog(Data.Fm, 'Удаление', MainLogText, n);
+
+  if Data.OldAfterDelete <> nil then
+  try
+    Data.Skip := True;
+    try
+      Data.OldAfterDelete(Sender);
+    except
+    end;
+  finally
+    Data.Skip := False;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ИНИЦИАЛИЗАЦИЯ / ЗАВЕРШЕНИЕ
+// ------------------------------------------------------------
+
+procedure InitSlaveLogger;
+var
+  Data: TSlaveLoggerData;
+  n:    Integer;
+begin
+  if Self = nil then Exit;
+  if FLS_FindLoggerData(Self) >= 0 then Exit;
+
+  Data.Fm              := Self;
+  Data.Skip            := False;
+  Data.WasInsert       := False;
+
+  Data.OldBeforeEdit   := Self.OnBeforeEdit;
+  Data.OldBeforePost   := Self.OnBeforePost;
+  Data.OldAfterPost    := Self.OnAfterPost;
+  Data.OldAfterDelete  := Self.OnAfterDelete;
+  Data.OldBeforeInsert := Self.OnBeforeInsert;
+  Data.OldAfterOpen    := Self.OnAfterOpen;
+
+  Self.OnBeforeEdit   := @FLS_BeforeEdit;
+  Self.OnBeforePost   := @FLS_BeforePost;
+  Self.OnAfterPost    := @FLS_AfterPost;
+  Self.OnAfterDelete  := @FLS_AfterDelete;
+  Self.OnBeforeInsert := @FLS_BeforeInsert;
+  Self.OnAfterOpen    := @FLS_AfterOpen;
+
+  n := Length(FLS_LoggerArr);
+  SetLength(FLS_LoggerArr, n + 1);
+  FLS_LoggerArr[n] := Data;
+end;
+
+procedure DoneSlaveLogger;
+var
+  n:    Integer;
+  Data: TSlaveLoggerData;
+begin
+  if Self = nil then Exit;
+  n := FLS_FindLoggerData(Self);
+  if n < 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+
+  Self.OnBeforeEdit   := Data.OldBeforeEdit;
+  Self.OnBeforePost   := Data.OldBeforePost;
+  Self.OnAfterPost    := Data.OldAfterPost;
+  Self.OnAfterDelete  := Data.OldAfterDelete;
+  Self.OnBeforeInsert := Data.OldBeforeInsert;
+  Self.OnAfterOpen    := Data.OldAfterOpen;
+
+  SetLength(Data.MainSnapshots, 0);
+  SetLength(Data.SnapshotsBefore, 0);
+  SetLength(Data.SnapshotsAfter, 0);
+  Data.Skip := True;
+  FLS_LoggerArr[n] := Data;
+
+  if FLS_LogTimer <> nil then
+  begin
+    FLS_LogTimer.Enabled := False;
+    FLS_LogTimer.Free;
+    FLS_LogTimer := nil;
+  end;
+end;
