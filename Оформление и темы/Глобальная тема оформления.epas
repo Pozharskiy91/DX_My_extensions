@@ -13,7 +13,7 @@
 //   • Одна тема для всей базы (настраивается в параметрах действия):
 //     «По умолчанию», «Темная», «Светлая» или «Моя тема».
 //   • «Моя тема» — своя палитра цветов в таблице параметров.
-//   • Либо персональная тема из формы «Настройки пользователя»
+//   • Тема задаётся в параметрах действия
 //     (поле «Тема форм»), если включить соответствующий флажок.
 //   • Оформление таблиц (TdxGrid), запросов (TdxQueryGrid)
 //     и деревьев (TdxFormTree).
@@ -30,7 +30,7 @@
 // Установка:
 //   1. Добавьте действие «Глобальная тема оформления» в настройки базы
 //      данных (Target=main).
-//   2. Выберите тему и при необходимости включите персональные темы.
+//   2. Выберите тему.
 //   3. При необходимости добавьте второе действие «Тема таблиц запросов»
 //      и настройте отдельную тему для TdxQueryGrid.
 //   4. Перезапустите базу данных (или переподключитесь).
@@ -54,7 +54,6 @@ UI=<ui>
     <list name="Element" caption="Элемент" width="250" items="Фон;Текст;Линии;Фон заголовка;Текст заголовка;Четные строки;Выделение;Текст выделения;Неактивное выделение;Текст неактивного выделения;Рамка;Фон дерева;Текст дерева;Выделение дерева;Текст выделения дерева" />
     <color name="Value" caption="Цвет" defaultvalue="$FFFFFF" />
   </grid>
-  <checkbox name="UseUserTheme" caption="Разрешить персональную тему из «Настройки пользователя»" defaultvalue="0" />
   <checkbox name="ApplyToWindows" caption="Оформлять окна списков и отчётов" defaultvalue="1" />
   <checkbox name="ShowDebug" caption="Показывать отладочные сообщения" defaultvalue="0" />
   <text name="SkipForms" caption="Не оформлять формы (имена через ;)" defaultvalue="" texthint="Например: Вход;Настройки пользователя" />
@@ -64,7 +63,6 @@ Description=<b>Глобальная тема оформления</b><br/><br/>
 <b>Возможности:</b><br/>
 • Единая тема для всей базы: «Темная», «Светлая», «По умолчанию» или «Моя тема».<br/>
 • <b>Моя тема</b> — своя палитра: в таблице ниже выберите элемент и цвет. За основу берётся светлая тема, а строки таблицы переопределяют нужные цвета (фон, текст, линии, заголовок, чётные строки, выделение, рамка, цвета дерева).<br/>
-• Режим персональной темы: тема берётся из формы «Настройки пользователя», поле «Тема форм». Если поле пустое или форма недоступна — используется тема, выбранная выше.<br/>
 • Оформляются таблицы формы, таблицы запросов и деревья.<br/>
 • Можно отдельно отключить оформление окон списков и отчётов.<br/>
 • Формы-исключения задаются через точку с запятой по имени формы или по её заголовку.<br/><br/>
@@ -159,7 +157,6 @@ var
   THM_ThemeLoaded: Boolean;         // Тема уже вычислена
   THM_LoadingTheme: Boolean;        // Защита от повторного входа
   THM_GlobalThemeName: String;      // Тема, выбранная в действии
-  THM_UseUserTheme: Boolean;        // Брать тему из «Настройки пользователя»
   THM_ApplyWindows: Boolean;        // Оформлять окна списков и отчётов
   THM_ShowDebug: Boolean;           // Отладочные сообщения
   THM_SkipNames: String;            // Формы-исключения через ;
@@ -197,43 +194,6 @@ procedure THM_Log(const Msg: String);
 begin
   if THM_ShowDebug then
     Debug('Тема: ' + Msg);
-end;
-
-// Получение темы текущего пользователя из «Настройки пользователя».
-// Контекстная форма нужна для вычисления GETVAR('ID_USER').
-// Found = True, если настройки удалось прочитать (даже если поле пустое).
-function THM_GetUserTheme(ContextForm: TdxForm; var Found: Boolean): String;
-var
-  Fm: TdxForm;
-  UserID: Variant;
-begin
-  Result := '';
-  Found := False;
-  if ContextForm = nil then
-    Exit;
-
-  try
-    UserID := EvalExpr('GETVAR(''ID_USER'')', ContextForm);
-    if VarIsNull(UserID) or VarIsEmpty(UserID) then
-      Exit;
-
-    Fm := TdxForm.Create('Настройки пользователя');
-    try
-      Fm.Open;
-      Fm.OpenRecords('[Пользователь] = ' + VarToStr(UserID), nil, False);
-      Found := True;
-      if Fm.RecordCount > 0 then
-      begin
-        Fm.MoveFirst;
-        Result := Trim(Fm.AsS['Тема форм']);
-      end;
-    finally
-      Fm.Free;
-    end;
-  except
-    Result := '';
-    Found := False;
-  end;
 end;
 
 // Проверка: входит ли форма в список исключений.
@@ -619,7 +579,6 @@ end;
 procedure THM_EnsureTheme(ContextForm: TdxForm);
 var
   Selected: String;
-  Found: Boolean;
 begin
   if THM_ThemeLoaded then
     Exit;
@@ -629,22 +588,7 @@ begin
   THM_LoadingTheme := True;
   try
     Selected := THM_GlobalThemeName;
-
-    if THM_UseUserTheme then
-    begin
-      Selected := THM_GetUserTheme(ContextForm, Found);
-      if Found then
-        THM_ThemeLoaded := True;
-      if (not Found) or (Trim(Selected) = '') then
-      begin
-        // Настройки пользователя ещё недоступны — применим общую тему.
-        // Если прочитать их не удалось, попробуем ещё раз при следующей форме.
-        THM_Log('Тема пользователя не найдена, используется тема действия');
-        Selected := THM_GlobalThemeName;
-      end;
-    end
-    else
-      THM_ThemeLoaded := True;
+    THM_ThemeLoaded := True;
 
     THM_FillTheme(Selected, THM_MyColors);
     THM_Log('Применяется тема: ' + THM_Current.ThemeName);
@@ -1094,7 +1038,7 @@ end;
 // ───────────────────────────────────────────────────────────
 
 procedure THM_InitGlobalTheme(ThemeName: String; MyColors: TVariantArray2d;
-  UseUserTheme: Integer; ApplyToWindows: Integer; ShowDebug: Integer;
+  ApplyToWindows: Integer; ShowDebug: Integer;
   SkipForms: String);
 begin
   if THM_Initialized then
@@ -1107,7 +1051,6 @@ begin
     THM_GlobalThemeName := 'По умолчанию';
 
   THM_MyColors := MyColors;
-  THM_UseUserTheme := (UseUserTheme = 1);
   THM_ApplyWindows := (ApplyToWindows = 1);
   THM_ShowDebug := (ShowDebug = 1);
   THM_SkipNames := SkipForms;

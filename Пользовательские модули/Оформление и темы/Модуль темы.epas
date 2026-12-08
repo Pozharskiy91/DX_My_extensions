@@ -1,8 +1,8 @@
 // ═══════════════════════════════════════════════════════════
 // МОДУЛЬ ТЕМЫ ОФОРМЛЕНИЯ (ThemeModule)
 // ═══════════════════════════════════════════════════════════
-// Версия: 1.0
-// Дата: 22.08.2026
+// Версия: 1.1
+// Дата: 22.08.2026 (1.1 — 2026-06-01)
 //
 // Описание:
 //   Модуль для применения цветовых тем к формам.
@@ -19,18 +19,24 @@
 // Примечание:
 //   Обработчики OnPrepareCanvas и OnDrawColumnCell НЕ трогаем,
 //   так как они отвечают за раскраску строк по условиям формы.
+//
+// 1.1: расширенные настройки шрифта (имя/размер/стиль) и высоты строк;
+//   отдельные темы для основной таблицы (ThemeMain), запросов на форме
+//   (ThemeQuery) и подчинённых таблиц (ThemeDetail). Применяется к:
+//   Fm.Grid, всем TdxQueryGrid формы, гридам подчинённых форм и дереву.
 // ═══════════════════════════════════════════════════════════
 
 // ───────────────────────────────────────────────────────────
 // КОНСТАНТЫ
 // ───────────────────────────────────────────────────────────
 const
-  // Размеры шрифтов
-  FONT_SIZE_HEADER = 11;     // Размер шрифта заголовков таблицы
-  TREE_FONT_SIZE = 11;       // Размер шрифта дерева
+  // Размеры шрифтов по умолчанию (переопределяются в темах)
+  DEFAULT_HEADER_FONT_SIZE = 11;  // Заголовки таблицы
+  DEFAULT_CELL_FONT_SIZE   = 10;  // Ячейки таблицы
+  TREE_FONT_SIZE = 11;            // Дерево
 
-  // Высота строк
-  ROW_HEIGHT = 24;           // Высота строк данных в таблице
+  // Высота строк по умолчанию
+  DEFAULT_ROW_HEIGHT = 24;
 
   // Особый столбец
   CUSTOM_COLUMN_NAME = '📎'; // Столбец со скрепкой (требует особой настройки)
@@ -39,9 +45,9 @@ const
 // ТИПЫ ДАННЫХ
 // ───────────────────────────────────────────────────────────
 type
-  TSettingsTheme = record
-    // ── Цвета таблицы ──
-    FormBackgroundColor: TColor;        // Цвет фона формы
+  // Тема одной таблицы: основная таблица / запросы / подчинённые таблицы
+  TGridTheme = record
+    // ── Цвета ──
     GridBackgroundColor: TColor;        // Цвет фона таблицы
     CellTextColor: TColor;              // Цвет текста ячеек
     HeaderTextColor: TColor;            // Цвет текста заголовков
@@ -50,32 +56,42 @@ type
     AlternateRowColor: TColor;          // Цвет четных строк
     SelectedCellColor: TColor;          // Цвет фона выделенной ячейки
     SelectedTextColor: TColor;          // Цвет текста выделенной ячейки
-    BorderColor: TColor;                // Цвет рамки таблицы
-    HighlightRowColor: TColor;          // Цвет подсветки строки
     InactiveSelectedColor: TColor;      // Цвет фона неактивного выделения
     InactiveSelectedTextColor: TColor;  // Цвет текста неактивного выделения
-
-    // ── Настройки таблицы ──
+    BorderColor: TColor;                // Цвет рамки таблицы
+    // ── Шрифт ячеек ──
+    CellFontName: String;               // Имя шрифта ячеек ('' = не менять)
+    CellFontSize: Integer;              // Размер шрифта ячеек
+    CellFontStyle: TFontStyles;         // Стиль шрифта ячеек
+    // ── Шрифт заголовков ──
+    HeaderFontSize: Integer;            // Размер шрифта заголовков
+    HeaderFontStyle: TFontStyles;       // Стиль шрифта заголовков
+    // ── Стиль ──
     IsFlatStyle: Boolean;               // Плоский стиль таблицы
     GridLineStyle: TPenStyle;           // Стиль линий сетки
+    RowHeight: Integer;                 // Высота строк
+  end;
 
-    // ── Цвета дерева ──
+  // Тема дерева
+  TTreeTheme = record
     TreeBackgroundColor: TColor;        // Цвет фона дерева
     TreeTextColor: TColor;              // Цвет шрифта дерева
+    TreeFontSize: Integer;              // Размер шрифта дерева
     TreeSelectedColor: TColor;          // Цвет выделенного узла дерева
     TreeSelectedTextColor: TColor;      // Цвет шрифта выделенного узла
     TreeFontStyle: TFontStyles;         // Стиль шрифта дерева
-
-    // ── Название темы ──
-    ThemeName: String;                  // Название текущей темы
   end;
 
 // ───────────────────────────────────────────────────────────
 // ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
 // ───────────────────────────────────────────────────────────
 var
-  Theme: TSettingsTheme;         // Текущая тема оформления
-  IsDefaultTheme: Boolean;       // Флаг: используется ли тема по умолчанию
+  ThemeMain:  TGridTheme;   // Тема основной таблицы формы
+  ThemeQuery: TGridTheme;   // Тема запросов (TdxQueryGrid) на форме
+  ThemeDetail: TGridTheme;  // Тема гридов подчинённых таблиц
+  TreeTheme:  TTreeTheme;   // Тема дерева
+  ThemeName:  String;       // Название текущей темы
+  IsDefaultTheme: Boolean;  // Флаг: используется ли тема по умолчанию
 
 // ───────────────────────────────────────────────────────────
 // ФУНКЦИИ
@@ -144,72 +160,87 @@ end;
 // Заполнение темной темы
 procedure FillDarkTheme;
 begin
-  Theme.ThemeName := 'Темная';
+  ThemeName := 'Темная';
 
-  // Цвета таблицы
-  Theme.FormBackgroundColor := RGBToColor(40, 40, 40);
-  Theme.GridBackgroundColor := RGBToColor(40, 40, 40);
-  Theme.CellTextColor := RGBToColor(212, 190, 152);
-  Theme.HeaderTextColor := RGBToColor(234, 105, 98);
-  Theme.GridLineColor := RGBToColor(100, 100, 100);
-  Theme.HeaderBackgroundColor := RGBToColor(60, 60, 60);
-  Theme.AlternateRowColor := RGBToColor(40, 40, 40);
-  Theme.SelectedCellColor := RGBToColor(70, 70, 70);
-  Theme.SelectedTextColor := RGBToColor(231, 138, 78);
-  Theme.BorderColor := RGBToColor(90, 83, 80);
-  Theme.HighlightRowColor := RGBToColor(65, 65, 65);
-  Theme.InactiveSelectedColor := RGBToColor(55, 55, 55);
-  Theme.InactiveSelectedTextColor := RGBToColor(200, 200, 200);
+  // ── Основная таблица ──
+  ThemeMain.GridBackgroundColor := RGBToColor(40, 40, 40);
+  ThemeMain.CellTextColor := RGBToColor(212, 190, 152);
+  ThemeMain.HeaderTextColor := RGBToColor(234, 105, 98);
+  ThemeMain.GridLineColor := RGBToColor(100, 100, 100);
+  ThemeMain.HeaderBackgroundColor := RGBToColor(60, 60, 60);
+  ThemeMain.AlternateRowColor := RGBToColor(40, 40, 40);
+  ThemeMain.SelectedCellColor := RGBToColor(70, 70, 70);
+  ThemeMain.SelectedTextColor := RGBToColor(231, 138, 78);
+  ThemeMain.InactiveSelectedColor := RGBToColor(55, 55, 55);
+  ThemeMain.InactiveSelectedTextColor := RGBToColor(200, 200, 200);
+  ThemeMain.BorderColor := RGBToColor(90, 83, 80);
+  ThemeMain.CellFontName := '';
+  ThemeMain.CellFontSize := DEFAULT_CELL_FONT_SIZE;
+  ThemeMain.CellFontStyle := [];
+  ThemeMain.HeaderFontSize := DEFAULT_HEADER_FONT_SIZE;
+  ThemeMain.HeaderFontStyle := [fsBold];
+  ThemeMain.IsFlatStyle := true;
+  ThemeMain.GridLineStyle := psDash;
+  ThemeMain.RowHeight := DEFAULT_ROW_HEIGHT;
 
-  // Настройки таблицы
-  Theme.IsFlatStyle := true;
-  Theme.GridLineStyle := psDash;
+  // ── Запросы и подчинённые таблицы: по умолчанию наследуют основную тему ──
+  // Для отдельных настроек измените нужные поля ThemeQuery / ThemeDetail ниже
+  ThemeQuery := ThemeMain;
+  ThemeDetail := ThemeMain;
 
-  // Цвета дерева
-  Theme.TreeBackgroundColor := RGBToColor(179, 179, 179);
-  Theme.TreeTextColor := RGBToColor(85, 85, 85);
-  Theme.TreeSelectedColor := RGBToColor(62, 62, 62);
-  Theme.TreeSelectedTextColor := RGBToColor(255, 255, 255);
-  Theme.TreeFontStyle := [fsBold];
+  // ── Дерево ──
+  TreeTheme.TreeBackgroundColor := RGBToColor(179, 179, 179);
+  TreeTheme.TreeTextColor := RGBToColor(85, 85, 85);
+  TreeTheme.TreeFontSize := TREE_FONT_SIZE;
+  TreeTheme.TreeSelectedColor := RGBToColor(62, 62, 62);
+  TreeTheme.TreeSelectedTextColor := RGBToColor(255, 255, 255);
+  TreeTheme.TreeFontStyle := [fsBold];
 end;
 
 // Заполнение светлой темы
 procedure FillLightTheme;
 begin
-  Theme.ThemeName := 'Светлая';
+  ThemeName := 'Светлая';
 
-  // Цвета таблицы
-  Theme.FormBackgroundColor := RGBToColor(236, 249, 230);
-  Theme.GridBackgroundColor := RGBToColor(236, 249, 230);
-  Theme.CellTextColor := RGBToColor(0, 0, 0);
-  Theme.HeaderTextColor := RGBToColor(0, 0, 0);
-  Theme.GridLineColor := RGBToColor(83, 170, 40);
-  Theme.HeaderBackgroundColor := RGBToColor(128, 213, 77);
-  Theme.AlternateRowColor := RGBToColor(236, 249, 230);
-  Theme.SelectedCellColor := RGBToColor(180, 220, 150);
-  Theme.SelectedTextColor := RGBToColor(0, 0, 0);
-  Theme.BorderColor := RGBToColor(83, 170, 40);
-  Theme.HighlightRowColor := RGBToColor(200, 230, 180);
-  Theme.InactiveSelectedColor := RGBToColor(210, 235, 195);
-  Theme.InactiveSelectedTextColor := RGBToColor(50, 50, 50);
+  // ── Основная таблица ──
+  ThemeMain.GridBackgroundColor := RGBToColor(236, 249, 230);
+  ThemeMain.CellTextColor := RGBToColor(0, 0, 0);
+  ThemeMain.HeaderTextColor := RGBToColor(0, 0, 0);
+  ThemeMain.GridLineColor := RGBToColor(83, 170, 40);
+  ThemeMain.HeaderBackgroundColor := RGBToColor(128, 213, 77);
+  ThemeMain.AlternateRowColor := RGBToColor(236, 249, 230);
+  ThemeMain.SelectedCellColor := RGBToColor(180, 220, 150);
+  ThemeMain.SelectedTextColor := RGBToColor(0, 0, 0);
+  ThemeMain.InactiveSelectedColor := RGBToColor(210, 235, 195);
+  ThemeMain.InactiveSelectedTextColor := RGBToColor(50, 50, 50);
+  ThemeMain.BorderColor := RGBToColor(83, 170, 40);
+  ThemeMain.CellFontName := '';
+  ThemeMain.CellFontSize := DEFAULT_CELL_FONT_SIZE;
+  ThemeMain.CellFontStyle := [];
+  ThemeMain.HeaderFontSize := DEFAULT_HEADER_FONT_SIZE;
+  ThemeMain.HeaderFontStyle := [fsBold];
+  ThemeMain.IsFlatStyle := false;
+  ThemeMain.GridLineStyle := psInsideFrame;
+  ThemeMain.RowHeight := DEFAULT_ROW_HEIGHT;
 
-  // Настройки таблицы
-  Theme.IsFlatStyle := false;
-  Theme.GridLineStyle := psInsideFrame;
+  // ── Запросы и подчинённые таблицы: по умолчанию наследуют основную тему ──
+  ThemeQuery := ThemeMain;
+  ThemeDetail := ThemeMain;
 
-  // Цвета дерева
-  Theme.TreeBackgroundColor := RGBToColor(255, 255, 255);
-  Theme.TreeTextColor := RGBToColor(0, 0, 0);
-  Theme.TreeSelectedColor := RGBToColor(180, 220, 150);
-  Theme.TreeSelectedTextColor := RGBToColor(0, 0, 0);
-  Theme.TreeFontStyle := [];
+  // ── Дерево ──
+  TreeTheme.TreeBackgroundColor := RGBToColor(255, 255, 255);
+  TreeTheme.TreeTextColor := RGBToColor(0, 0, 0);
+  TreeTheme.TreeFontSize := TREE_FONT_SIZE;
+  TreeTheme.TreeSelectedColor := RGBToColor(180, 220, 150);
+  TreeTheme.TreeSelectedTextColor := RGBToColor(0, 0, 0);
+  TreeTheme.TreeFontStyle := [];
 end;
 
 // Заполнение темы по умолчанию
 procedure FillDefaultTheme;
 begin
   IsDefaultTheme := True;
-  Theme.ThemeName := 'По умолчанию';
+  ThemeName := 'По умолчанию';
 end;
 
 // Выбор и заполнение темы по названию
@@ -229,7 +260,8 @@ end;
 // ПРИМЕНЕНИЕ ТЕМЫ К ТАБЛИЦЕ
 // ───────────────────────────────────────────────────────────
 
-procedure ApplyGridTheme(Grid: TdxGrid);
+// Применение темы к таблице в общем виде (TdxGrid: основная таблица формы)
+procedure ApplyGridThemeEx(Grid: TdxGrid; T: TGridTheme);
 var
   CustomColumn: TColumn;
 begin
@@ -237,40 +269,67 @@ begin
     Exit;
 
   // ── Основные цвета ──
-  Grid.Color := Theme.GridBackgroundColor;
-  Grid.Font.Color := Theme.CellTextColor;
-  Grid.GridLineColor := Theme.GridLineColor;
-  Grid.FixedColor := Theme.HeaderBackgroundColor;
-  Grid.AlternateColor := Theme.AlternateRowColor;
-  Grid.SelectedColor := Theme.SelectedCellColor;
-  Grid.SelectedTextColor := Theme.SelectedTextColor;
-  Grid.InactiveSelectedColor := Theme.InactiveSelectedColor;
-  Grid.InactiveSelectedTextColor := Theme.InactiveSelectedTextColor;
-  Grid.BorderColor := Theme.BorderColor;
+  Grid.Color := T.GridBackgroundColor;
+  Grid.Font.Color := T.CellTextColor;
+  if T.CellFontName <> '' then
+    Grid.Font.Name := T.CellFontName;
+  Grid.Font.Size := T.CellFontSize;
+  Grid.Font.Style := T.CellFontStyle;
+  Grid.GridLineColor := T.GridLineColor;
+  Grid.FixedColor := T.HeaderBackgroundColor;
+  Grid.AlternateColor := T.AlternateRowColor;
+  Grid.SelectedColor := T.SelectedCellColor;
+  Grid.SelectedTextColor := T.SelectedTextColor;
+  Grid.InactiveSelectedColor := T.InactiveSelectedColor;
+  Grid.InactiveSelectedTextColor := T.InactiveSelectedTextColor;
+  Grid.BorderColor := T.BorderColor;
 
   // ── Стиль таблицы ──
-  Grid.Flat := Theme.IsFlatStyle;
-  Grid.GridLineStyle := Theme.GridLineStyle;
-  Grid.DefaultRowHeight := ROW_HEIGHT;
+  Grid.Flat := T.IsFlatStyle;
+  Grid.GridLineStyle := T.GridLineStyle;
+  Grid.DefaultRowHeight := T.RowHeight;
 
   // ── Заголовки ──
-  Grid.TitleFont.Color := Theme.HeaderTextColor;
-  Grid.TitleFont.Size := FONT_SIZE_HEADER;
-  Grid.TitleFont.Style := [fsBold];
+  Grid.TitleFont.Color := T.HeaderTextColor;
+  Grid.TitleFont.Size := T.HeaderFontSize;
+  Grid.TitleFont.Style := T.HeaderFontStyle;
 
   // ── Столбец со скрепкой ──
-  // Примечание: символ скрепки не наследует цвет автоматически,
-  // поэтому устанавливаем его явно через свойство колонки.
   CustomColumn := FindColumnSafe(Grid, CUSTOM_COLUMN_NAME);
   if CustomColumn <> nil then
-  begin
-    CustomColumn.Font.Color := Theme.CellTextColor;
-  end;
+    CustomColumn.Font.Color := T.CellTextColor;
 
   // ВАЖНО: НЕ трогаем OnPrepareCanvas и OnDrawColumnCell!
-  // Эти обработчики уже настроены в форме и отвечают
-  // за раскраску строк по условиям. Если мы их переопределим
-  // или отключим (установим в nil), раскраска перестанет работать.
+end;
+
+// Совместимость со старыми вызовами
+procedure ApplyGridTheme(Grid: TdxGrid);
+begin
+  ApplyGridThemeEx(Grid, ThemeMain);
+end;
+
+// Применение темы к общему гриду (TdbGrid): запросы TdxQueryGrid
+// и подчинённые таблицы — безопасный набор свойств базового класса
+procedure ApplyBaseGridTheme(Grid: TdbGrid; T: TGridTheme);
+begin
+  if Grid = nil then
+    Exit;
+
+  Grid.Color := T.GridBackgroundColor;
+  Grid.Font.Color := T.CellTextColor;
+  if T.CellFontName <> '' then
+    Grid.Font.Name := T.CellFontName;
+  Grid.Font.Size := T.CellFontSize;
+  Grid.Font.Style := T.CellFontStyle;
+  Grid.GridLineColor := T.GridLineColor;
+  Grid.FixedColor := T.HeaderBackgroundColor;
+  Grid.AlternateColor := T.AlternateRowColor;
+  Grid.SelectedColor := T.SelectedCellColor;
+  Grid.SelectedTextColor := T.SelectedTextColor;
+  Grid.DefaultRowHeight := T.RowHeight;
+  Grid.TitleFont.Color := T.HeaderTextColor;
+  Grid.TitleFont.Size := T.HeaderFontSize;
+  Grid.TitleFont.Style := T.HeaderFontStyle;
 end;
 
 // ───────────────────────────────────────────────────────────
@@ -282,11 +341,11 @@ begin
   if Tree = nil then
     Exit;
 
-  Tree.Color := Theme.TreeBackgroundColor;
-  Tree.Font.Color := Theme.TreeTextColor;
-  Tree.Font.Size := TREE_FONT_SIZE;
-  Tree.Font.Style := Theme.TreeFontStyle;
-  Tree.SelectionColor := Theme.TreeSelectedColor;
+  Tree.Color := TreeTheme.TreeBackgroundColor;
+  Tree.Font.Color := TreeTheme.TreeTextColor;
+  Tree.Font.Size := TreeTheme.TreeFontSize;
+  Tree.Font.Style := TreeTheme.TreeFontStyle;
+  Tree.SelectionColor := TreeTheme.TreeSelectedColor;
 end;
 
 // ───────────────────────────────────────────────────────────
@@ -294,19 +353,34 @@ end;
 // ───────────────────────────────────────────────────────────
 
 procedure ApplyThemeToForm(Fm: TdxForm);
+var
+  i: Integer;
+  DetailFm: TdxForm;
 begin
   // Если тема по умолчанию — ничего не применяем
   if IsDefaultTheme then
     Exit;
 
-  // Применяем к таблице
+  // ── Основная таблица ──
   if Fm.Grid <> nil then
   begin
-    ApplyGridTheme(Fm.Grid);
+    ApplyGridThemeEx(Fm.Grid, ThemeMain);
     Fm.Grid.Refresh;
   end;
 
-  // Применяем к дереву
+  // ── Запросы (TdxQueryGrid) на форме ──
+  for i := 0 to Fm.QueryCount - 1 do
+    ApplyBaseGridTheme(Fm.QueryByIndex[i], ThemeQuery);
+
+  // ── Подчинённые таблицы (отдельная тема) ──
+  for i := 0 to Fm.FormCount - 1 do
+  begin
+    DetailFm := Fm.FormByIndex[i];
+    if (DetailFm <> nil) and (DetailFm.Grid <> nil) then
+      ApplyBaseGridTheme(DetailFm.Grid, ThemeDetail);
+  end;
+
+  // ── Дерево ──
   if Fm.Tree <> nil then
   begin
     ApplyTreeTheme(Fm.Tree);

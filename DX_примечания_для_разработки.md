@@ -160,12 +160,13 @@ Wiki: https://wiki.mydataexpress.ru/rukovodstvo_po_polzovaniu_dx:shablony#master
 
 | `DX_My_extensions/Работа с файлами/Word Шаблоны (печать и постобработка).epas` | 1.1: объединенный модуль, ДВА действия: (1) печать по шаблону из кнопки — копия шаблона -> файл результата (имя с [Полями]), замена [Имя поля] во всем документе/колонтитулах/content controls (XML-mapped через CustomXMLNode.Text); (2) постобработка после штатной печати DX — перехват OnPrint + paAfterOpenFile, метка (Title/Tag контрола) -> выражение; общие помощники: ReplaceInRange, FillContentControls(ByTitle), ReplaceInAllHeaders, StrReplaceAll, GetWordApp/GetActiveDocument |
 | `DX_selection_extensions/Настройки CustomizationLbl_1.4.2.epas` | Старая версия (не менять) — пользователь попросил сохранить |
+| `DX_selection_extensions/Боковая панель навигации v1.0.epas` | 1.1 (внутри): дубли заголовков групп исправлены (GroupIdx по имени + SeenHeader); новая настройка «Выдвигать по нажатию» (ExpandOnClick, хуки OnMouseUp на формах/гридах через MainWindow.OnCreateForm); функции клика/переходов — в «Функции боковой панели v1.0.epas» |
 | `DX_selection_extensions/Настройки CustomizationLbl.epas` | 1.5.0: настройки через таблицу `<grid>` (Надпись -> TdxGroupBox/TdxPanel), ShowSettings/SetupPair через TWinControl |
 | `DX_selection_extensions/Настройки CustomizationLbl_1.4.2.epas` | Старая версия (не менять) — пользователь попросил сохранить |
 | `DX_selection_extensions/Настройки CustomizationLbl_1.5.0.epas` | 1.6.0 (внутри): таблица + стиль ссылки (дефолт LabelLinkBlue_1.1: clBlue/$FF8B2D — в TColor BGR это 2 оттенка синего), clNone из `<color>` обрабатывать через ColorSafe, отложенная покраска таймером (DX переопределяет оформление после открытия формы) |
 | `DX_My_extensions/Настройки ограничений/Индивидуальная видимость_доступность компонентов.epas` | Образец ui-паттерна `<grid>` + `<component>` + `<ifgrid>` |
 | `DX_My_extensions/Оформление и темы/Закладки CustomizationBookmark.epas` | Образец grid-настроек (TabsGrid) |
-| `DX_My_extensions/Оформление и темы/Глобальная тема оформления.epas` | 1.2: ДВА действия Target=main. (1) «Глобальная тема оформления»: тема для всех форм (цепочка OnCreateForm/OnDatabaseClose/OnCreateListWindow/OnCreateReportWindow), «По умолчанию/Темная/Светлая/Моя тема»; «Моя тема» — таблица `<grid>` «Элемент -> Цвет» (за основу светлая палитра, строки переопределяют цвета таблиц и дерева); тема задаётся в параметрах либо берётся из «Настройки пользователя» (флажок); оформляет TdxGrid, TdxQueryGrid и TdxFormTree; список форм-исключений; OnPrepareCanvas/OnDrawColumnCell не трогает. (2) «Тема таблиц запросов»: отдельная тема TdxQueryGrid — «По умолчанию/Светлая/Темная/Моя тема»; «Моя тема» — такая же таблица цветов; свои список исключений и оформление окон. |
+| `DX_My_extensions/Оформление и темы/Глобальная тема оформления.epas` | 1.2: ДВА действия Target=main. (1) «Глобальная тема оформления»: тема для всех форм (цепочка OnCreateForm/OnDatabaseClose/OnCreateListWindow/OnCreateReportWindow), «По умолчанию/Темная/Светлая/Моя тема»; «Моя тема» — таблица `<grid>` «Элемент -> Цвет» (за основу светлая палитра, строки переопределяют цвета таблиц и дерева); тема задаётся в параметрах действия (персональная тема из «Настройки пользователя» удалена по запросу); оформляет TdxGrid, TdxQueryGrid и TdxFormTree; список форм-исключений; OnPrepareCanvas/OnDrawColumnCell не трогает. (2) «Тема таблиц запросов»: отдельная тема TdxQueryGrid — «По умолчанию/Светлая/Темная/Моя тема»; «Моя тема» — такая же таблица цветов; свои список исключений и оформление окон. |
 
 Версия расширения указывается в шапке `{@module ... Version=3.1 ...@}`.
 
@@ -212,3 +213,13 @@ Resherved words DX-скрипта, которые нельзя использо�
 - `fm.FindComponent(...)` возвращает TComponent — прямое присваивание в TControl даёт `Type mismatch`;
 - `BringToFront`/`SendToBack` есть только у TControl, НЕ у TComponent — обращение через переменную TComponent даёт `Unknown identifier 'BRINGTOFRONT'`;
 - рабочая связка: `GroupBox:TControl;` + `GroupBox:=TControl(fm.FindComponent(имя));` — явное приведение, `BringToFront` доступен.
+
+## 10. События мыши и формы в DX-скрипте (проверено по форуму/kok80, 2026-06-01)
+
+- `TMouseEvent` — валидный тип в DX-скрипте; обработчик: `procedure H(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);` (kok80-poisk: `OldGridOnMouseUp:TMouseEvent`).
+- У форм (`TdxForm`) есть `OnMouseDown/OnMouseUp/OnMouseMove` — подтверждено форумом (`Self.OnMouseUp:=@MouseUp` в модуле формы).
+- У `TdxGrid` есть `OnMouseUp/OnKeyDown` (kok80: `fm.grid.OnMouseUp`, `fm.grid.OnKeyDown`) — наследование TDBGrid > TCustomControl.
+- `MainWindow.OnCreateForm` (тип `TCreateFormEvent`, сигнатура `(Sender: TObject; fm: TdxForm)`) — хук всех создаваемых форм; старый обработчик сохранять и вызывать первым (паттерн kok80-poisk).
+- События мыши НЕ всплывают от контрола к родителю: клик по кнопке/полю не доходит до `OnMouseUp` формы — глобальный клик «в любом месте» ловится только хуками форм+гридов (GetAsyncKeyState/DLL-хуки в DX-скрипте недоступны).
+- Паттерн «свернуть по ЛКМ вне панели» реализован в «Боковая панель навигации v1.0.epas» (Dx_MainForm_OnCreateForm / Dx_ClickOutside_MouseUp).
+- Групповые заголовки динамического меню: «одно имя группы = один заголовок» — не сравнивать соседние строки конфига, а назначать каждой строке индекс уникальной группы по имени (иначе дубли заголовков при разбросе строк одной группы). Тоже «Боковая панель навигации» (ParseGridConfiguration/GroupIdx/SeenHeader).
