@@ -102,8 +102,6 @@ type
     SeparatorOffset: Integer;
     FormViewType: TViewType;
     PCLeft, PCTop: Integer;
-    PageComponents: array of array of Integer; // Кэш: индексы компонентов каждой закладки
-    CurrentOutTab: Integer;                    // Закладка, компоненты которой вынесены на контейнер
     Skip: Boolean;
   end;
 
@@ -325,68 +323,18 @@ end;
 
 procedure UpdateActiveTabComponents(var QT: TQTData; TabIndex: Integer);
 var
-  j, m, Idx: Integer;
+  j: Integer;
   o: TComponent;
   s: String;
   NewParent: TWinControl;
   TempStr: string;
-  TargetComp: TComponent;
 begin
   if QT.PC = nil then Exit;
-  if (TabIndex >= QT.PC.PageCount) then Exit;
+  if (TabIndex < 0) or (TabIndex >= QT.PC.PageCount) then Exit;
 
   s := QT.PC.Name;
   NewParent := GetParentContainer(QT.PC, QT.FormViewType);
 
-  // ── БЫСТРЫЙ ПУТЬ: кэш компонентов закладок (строится при инициализации) ──
-  // Трогаем только компоненты предыдущей и новой закладки —
-  // без полного перебора всех компонентов формы и лишних присваиваний Parent.
-  if Length(QT.PageComponents) = QT.PC.PageCount then
-  begin
-    // 1. Вернуть компоненты предыдущей закладки на место
-    if (QT.CurrentOutTab >= 0) and (QT.CurrentOutTab < QT.PC.PageCount) then
-      for m := 0 to High(QT.PageComponents[QT.CurrentOutTab]) do
-      begin
-        Idx := QT.PageComponents[QT.CurrentOutTab][m];
-        o := QT.selfT.Components[Idx];
-        if (o <> nil) and (o is TControl) and (TControl(o).Parent <> nil) then
-        begin
-          TargetComp := nil;
-          try
-            TempStr := VarToStr(QT.ArrS[Idx]);
-            if TempStr <> '' then
-              TargetComp := QT.selfT.FindComponent(TempStr);
-          except
-            TargetComp := nil;
-          end;
-          if TargetComp <> nil then
-            TControl(o).Parent := TdxTabSheet(TargetComp);
-          TControl(o).Left := QT.ArrL[Idx];
-          TControl(o).Top := QT.ArrT[Idx];
-        end;
-      end;
-
-    // 2. Вынести компоненты новой закладки на контейнер
-    if TabIndex >= 0 then
-      for m := 0 to High(QT.PageComponents[TabIndex]) do
-      begin
-        Idx := QT.PageComponents[TabIndex][m];
-        o := QT.selfT.Components[Idx];
-        if (o <> nil) and (o is TControl) and (TControl(o).Parent <> nil) then
-        begin
-          if QT.Orientation = 'Вертикальная' then
-            TControl(o).Left := QT.SeparatorOffset + QT.ArrL[Idx]
-          else
-            TControl(o).Top := QT.SeparatorOffset + QT.ArrT[Idx] + 10;
-          TControl(o).Parent := NewParent;
-        end;
-      end;
-
-    QT.CurrentOutTab := TabIndex;
-    Exit;
-  end;
-
-  // ── МЕДЛЕННЫЙ ПУТЬ (совместимость): прежний полный перебор ──
   for j := 0 to QT.selfT.ComponentCount - 1 do
   begin
     if j < Length(QT.ArrSS) then
@@ -410,7 +358,7 @@ begin
               TempStr := '';
             end;
 
-            if (TabIndex >= 0) and (QT.PC.Pages[TabIndex] <> nil) and
+            if (QT.PC.Pages[TabIndex] <> nil) and
                (TControl(o).Parent.Name = QT.PC.Pages[TabIndex].Name) then
             begin
               if QT.Orientation = 'Вертикальная' then
@@ -648,7 +596,6 @@ var
   ActiveIndex: Integer;
   GridValue: String;
   ParentContainer: TWinControl;
-  TempStr2: String;
 begin
   // --- Защита от блокировки ---
   if nz(MainWindow.Params['BlockALLModules'], false) then Exit;
@@ -749,28 +696,6 @@ begin
       end;
       QT.ArrL[i] := TControl(o).Left;
       QT.ArrT[i] := TControl(o).Top;
-    end;
-  end;
-
-  // --- Кэш компонентов закладок (для быстрого переключения без перебора всей формы) ---
-  SetLength(QT.PageComponents, QT.PC.PageCount);
-  for k := 0 to QT.PC.PageCount - 1 do
-    SetLength(QT.PageComponents[k], 0);
-  QT.CurrentOutTab := -1;
-  for i := 0 to self.ComponentCount - 1 do
-  begin
-    if VarToStr(QT.ArrSS[i]) = QT.PC.Name then
-    begin
-      // Компонент лежит на закладке: ArrS[i] = имя TdxTabSheet
-      TempStr2 := VarToStr(QT.ArrS[i]);
-      if TempStr2 <> '' then
-        for k := 0 to QT.PC.PageCount - 1 do
-          if QT.PC.Pages[k].Name = TempStr2 then
-          begin
-            SetLength(QT.PageComponents[k], Length(QT.PageComponents[k]) + 1);
-            QT.PageComponents[k][High(QT.PageComponents[k])] := i;
-            Break;
-          end;
     end;
   end;
 
