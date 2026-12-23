@@ -1,9 +1,9 @@
 {@module
 Author=Developer
-Version=1.0
+Version=1.4
 Description=DxGuardRules — модуль глобальных ограничений действий в DataExpress.
 Позволяет запретить удаление, добавление и изменение записей
-для выбранных форм по условию.
+для выбранных форм по условию, а также включить режим «Только чтение».
 @}
 
 {@action
@@ -14,26 +14,30 @@ Name=DxGuardRules — глобальные ограничения действи
 Group=Ограничения
 UI=<ui>
   <divider caption="Правила по формам"/>
-  <grid name="rules" caption="Правила">
+  <grid name="rules" caption="Правила" height="700">
     <form name="targetForm" caption="Форма" required="1"/>
     <expr name="formCondition" caption="Условие для формы" required="0"/>
-    <list name="action" caption="Действие" items="Запретить удаление;Запретить добавление;Запретить изменение" required="1"/>
+    <list name="action" caption="Действие" items="Запретить удаление;Запретить добавление;Запретить изменение;Только чтение" required="1"/>
   </grid>
 </ui>
 Description=DxGuardRules — глобальные ограничения действий.<br><br>
 Позволяет запретить удаление, добавление и изменение записей
 для выбранных форм по условию.<br><br>
 <b>Правила</b> — для каждой формы можно задать своё условие и действие.<br>
-Если условие пустое — ограничение применяется всегда.<br><br>
-<b>Важно:</b> ограничение реализуется через скрытие пунктов меню
-и проверку в обработчиках формы.
+Если условие пустое — ограничение применяется всегда.<br>
+Действие <b>«Только чтение»</b> применяет все ограничения сразу
+(запрет удаления, добавления и изменения) — форму можно открыть для просмотра,
+но поля недоступны для ввода, а сохранение, добавление и удаление запрещены.<br><br>
+<b>Важно:</b> при срабатывании правила операция прерывается (добавление,
+изменение или удаление не выполняется), дополнительно скрываются пункты
+контекстного меню. Режим «Только чтение» блокирует все три операции.
 @}
 
 type
   TDGRRule = record
     FormName:    String;
     Condition:   String;
-    Action:      String;   // 'Запретить удаление' / 'Запретить добавление' / 'Запретить изменение'
+    Action:      String;   // 'Запретить удаление' / 'Запретить добавление' / 'Запретить изменение' / 'Только чтение'
   end;
 
   TDGRFormRestrict = record
@@ -43,15 +47,22 @@ type
     OldBeforeDelete: TNotifyEvent;
     OldBeforeInsert: TNotifyEvent;
     OldBeforeEdit:   TNotifyEvent;
+    OldAfterEdit:    TNotifyEvent;
+    OldBeforePost:   TNotifyEvent;
+    OldEditShow:     TNotifyEvent;
+    ROActive:        Boolean;
+    ROComps:         array of TComponent;
     Skip:            Boolean;
   end;
 
 var
   DGR_DisableAction:   Boolean;
+  DGR_Hooked:          Boolean;
   DGR_Rules:           array of TDGRRule;
   DGR_FormArr:         array of TDGRFormRestrict;
   DGR_OldOnCreateForm: TCreateFormEvent;
   DGR_OldDBClose:      TNotifyEvent;
+  DGR_OldFatalError:   TFatalErrorEvent;
 
 // ------------------------------------------------------------
 // ВСПОМОГАТЕЛЬНЫЕ
@@ -70,6 +81,14 @@ begin
     end;
 end;
 
+// Прерывает запрещённую операцию. Исключение останавливает Append/Edit/Delete,
+// а OnFatalError распознаёт маркер и не показывает окно «Опа!».
+procedure DGR_BlockNow(const Text: String);
+begin
+  MsgBox('DxGuardRules', Text);
+  RaiseException(erCustomError, 'DGR_BLOCK');
+end;
+
 function DGR_GetRulesForForm(const FormName: String): array of TDGRRule;
 var
   i, n: Integer;
@@ -85,11 +104,53 @@ begin
     end;
 end;
 
+// Проверяет условие правила; пустое условие считается истинным
+function DGR_ConditionTrue(const Cond: String; Fm: TdxForm): Boolean;
+begin
+  Result := False;
+  if Trim(Cond) = '' then
+  begin
+    Result := True;
+    Exit;
+  end;
+  try
+    Result := EvalExpr(Cond, Fm);
+  except
+    // условие не вычислилось — не блокируем
+    Result := False;
+  end;
+end;
+
 // Проверяет, нужно ли применить ограничение для формы и действия
+// («Только чтение» блокирует все три действия)
 function DGR_ShouldBlock(Fm: TdxForm; const Action: String): Boolean;
 var
   i, j: Integer;
-  Cond: String;
+begin
+  Result := False;
+
+  for i := 0 to High(DGR_FormArr) do
+  begin
+    if DGR_FormArr[i].Fm <> Fm then Continue;
+
+    for j := 0 to High(DGR_FormArr[i].Rules) do
+    begin
+      if (DGR_FormArr[i].Rules[j].Action <> Action) and
+         (DGR_FormArr[i].Rules[j].Action <> 'Только чтение') then Continue;
+
+      if DGR_ConditionTrue(DGR_FormArr[i].Rules[j].Condition, Fm) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
+// Проверяет наличие правила строго с указанным действием
+function DGR_HasExactRule(Fm: TdxForm; const Action: String): Boolean;
+var
+  i, j: Integer;
 begin
   Result := False;
 
@@ -100,27 +161,135 @@ begin
     for j := 0 to High(DGR_FormArr[i].Rules) do
     begin
       if DGR_FormArr[i].Rules[j].Action <> Action then Continue;
-
-      Cond := DGR_FormArr[i].Rules[j].Condition;
-
-      // Пустое условие — блокируем всегда
-      if Trim(Cond) = '' then
+      if DGR_ConditionTrue(DGR_FormArr[i].Rules[j].Condition, Fm) then
       begin
         Result := True;
         Exit;
       end;
-
-      try
-        if EvalExpr(Cond, Fm) then
-        begin
-          Result := True;
-          Exit;
-        end;
-      except
-        // условие не вычислилось — не блокируем
-      end;
     end;
   end;
+end;
+
+// Режим «Только чтение»: разрешаем открыть форму для просмотра,
+// но запрещаем ввод в поля, сохранение, добавление и удаление
+function DGR_IsReadOnly(Fm: TdxForm): Boolean;
+begin
+  Result := DGR_HasExactRule(Fm, 'Только чтение');
+end;
+
+// ------------------------------------------------------------
+// РЕЖИМ «ТОЛЬКО ЧТЕНИЕ»: БЛОКИРОВКА ПОЛЕЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure DGR_ProcessControlRO(Idx: Integer; C: TComponent);
+var
+  OldVal: Boolean;
+  V:      Variant;
+  S:      String;
+  n:      Integer;
+begin
+  if C = nil then Exit;
+  try
+    V := GetPropValue(C, 'ReadOnly');
+    SetPropValue(C, 'ReadOnly', True);
+  except
+    Exit;
+  end;
+
+  OldVal := False;
+  try
+    if not VarIsEmpty(V) and not VarIsNull(V) then
+    begin
+      S := VarToStr(V);
+      OldVal := (Utf8CompareText(S, 'True') = 0) or (S = '1') or (S = '-1');
+    end;
+  except
+    OldVal := False;
+  end;
+
+  if not OldVal then
+  begin
+    n := Length(DGR_FormArr[Idx].ROComps);
+    SetLength(DGR_FormArr[Idx].ROComps, n + 1);
+    DGR_FormArr[Idx].ROComps[n] := C;
+  end;
+end;
+
+procedure DGR_WalkControlsRO(Idx: Integer; WC: TWinControl);
+var
+  i:     Integer;
+  Child: TControl;
+begin
+  if WC = nil then Exit;
+  for i := 0 to WC.ControlCount - 1 do
+  begin
+    Child := WC.Controls[i];
+    DGR_ProcessControlRO(Idx, Child);
+    if Child is TWinControl then
+      DGR_WalkControlsRO(Idx, TWinControl(Child));
+  end;
+end;
+
+procedure DGR_ApplyReadOnlyByIdx(Idx: Integer);
+var
+  Fm: TdxForm;
+begin
+  if (Idx < 0) or (Idx >= Length(DGR_FormArr)) then Exit;
+  Fm := DGR_FormArr[Idx].Fm;
+  if Fm = nil then Exit;
+
+  DGR_FormArr[Idx].ROActive := True;
+
+  DGR_WalkControlsRO(Idx, TWinControl(Fm));
+  if Fm.EditWindow <> nil then
+  begin
+    DGR_WalkControlsRO(Idx, TWinControl(Fm.EditWindow));
+    try
+      // Кнопку сохранения отключаем; закрыть окно можно «Отменой» или крестиком
+      Fm.EditWindow.Buttons.OKButton.Enabled := False;
+    except
+    end;
+  end;
+end;
+
+procedure DGR_RestoreReadOnlyByIdx(Idx: Integer);
+var
+  i: Integer;
+begin
+  if (Idx < 0) or (Idx >= Length(DGR_FormArr)) then Exit;
+  if not DGR_FormArr[Idx].ROActive then Exit;
+
+  for i := 0 to High(DGR_FormArr[Idx].ROComps) do
+  try
+    SetPropValue(DGR_FormArr[Idx].ROComps[i], 'ReadOnly', False);
+  except
+  end;
+
+  SetLength(DGR_FormArr[Idx].ROComps, 0);
+  DGR_FormArr[Idx].ROActive := False;
+
+  if DGR_FormArr[Idx].Fm.EditWindow <> nil then
+  try
+    DGR_FormArr[Idx].Fm.EditWindow.Buttons.OKButton.Enabled := True;
+  except
+  end;
+end;
+
+procedure DGR_SyncReadOnlyByIdx(Idx: Integer);
+var
+  Fm: TdxForm;
+begin
+  if (Idx < 0) or (Idx >= Length(DGR_FormArr)) then Exit;
+  Fm := DGR_FormArr[Idx].Fm;
+  if Fm = nil then Exit;
+
+  if DGR_IsReadOnly(Fm) and not DGR_HasExactRule(Fm, 'Запретить изменение') then
+  begin
+    if Fm.State = dsEdit then
+      DGR_ApplyReadOnlyByIdx(Idx);
+  end
+  else if not DGR_HasExactRule(Fm, 'Запретить изменение') then
+    DGR_RestoreReadOnlyByIdx(Idx);
 end;
 
 // ------------------------------------------------------------
@@ -133,24 +302,37 @@ var
 begin
   BlockDel  := DGR_ShouldBlock(Fm, 'Запретить удаление');
   BlockIns  := DGR_ShouldBlock(Fm, 'Запретить добавление');
-  BlockEdit := DGR_ShouldBlock(Fm, 'Запретить изменение');
+  // В режиме «Только чтение» пункт «Изменить» оставляем — через него открывается форма для просмотра
+  BlockEdit := DGR_HasExactRule(Fm, 'Запретить изменение');
 
   if Fm.Grid <> nil then
   begin
     if Fm.Grid.PopupMenu <> nil then
     begin
-      if BlockDel then
-        Fm.Grid.PopupMenu.Items[MI_FORM_DELETE].Visible := False;
-
-      if BlockIns then
-      begin
-        Fm.Grid.PopupMenu.Items[MI_FORM_APPEND].Visible       := False;
-        Fm.Grid.PopupMenu.Items[MI_FORM_DUPLICATE].Visible    := False;
-        Fm.Grid.PopupMenu.Items[MI_FORM_DUPLICATEALL].Visible := False;
+      try
+        Fm.Grid.PopupMenu.Items[MI_FORM_DELETE].Visible := not BlockDel;
+      except
       end;
 
-      if BlockEdit then
-        Fm.Grid.PopupMenu.Items[MI_FORM_EDIT].Visible := False;
+      try
+        Fm.Grid.PopupMenu.Items[MI_FORM_APPEND].Visible := not BlockIns;
+      except
+      end;
+
+      try
+        Fm.Grid.PopupMenu.Items[MI_FORM_EDIT].Visible := not BlockEdit;
+      except
+      end;
+
+      try
+        Fm.Grid.PopupMenu.Items[MI_FORM_DUPLICATE].Visible := not BlockIns;
+      except
+      end;
+
+      try
+        Fm.Grid.PopupMenu.Items[MI_FORM_DUPLICATEALL].Visible := not BlockIns;
+      except
+      end;
     end;
   end;
 end;
@@ -171,16 +353,18 @@ begin
 
   if Data.OldStateChange <> nil then
   try
-    Data.Skip := True;
+    DGR_FormArr[n].Skip := True;
     try
       Data.OldStateChange(Sender);
     except
     end;
   finally
-    Data.Skip := False;
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
   end;
 
   DGR_UpdateMenu(TdxForm(Sender));
+  DGR_SyncReadOnlyByIdx(n);
 end;
 
 procedure DGR_FormBeforeDelete(Sender: TObject);
@@ -193,19 +377,20 @@ begin
 
   Data := DGR_FormArr[n];
 
+  if DGR_ShouldBlock(TdxForm(Sender), 'Запретить удаление') then
+    DGR_BlockNow('Удаление записей в этой форме запрещено.');
+
   if Data.OldBeforeDelete <> nil then
   try
-    Data.Skip := True;
+    DGR_FormArr[n].Skip := True;
     try
       Data.OldBeforeDelete(Sender);
     except
     end;
   finally
-    Data.Skip := False;
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
   end;
-
-  if DGR_ShouldBlock(TdxForm(Sender), 'Запретить удаление') then
-    MsgBox('DxGuardRules', 'Удаление записей в этой форме запрещено.');
 end;
 
 procedure DGR_FormBeforeInsert(Sender: TObject);
@@ -218,19 +403,20 @@ begin
 
   Data := DGR_FormArr[n];
 
+  if DGR_ShouldBlock(TdxForm(Sender), 'Запретить добавление') then
+    DGR_BlockNow('Добавление записей в этой форме запрещено.');
+
   if Data.OldBeforeInsert <> nil then
   try
-    Data.Skip := True;
+    DGR_FormArr[n].Skip := True;
     try
       Data.OldBeforeInsert(Sender);
     except
     end;
   finally
-    Data.Skip := False;
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
   end;
-
-  if DGR_ShouldBlock(TdxForm(Sender), 'Запретить добавление') then
-    MsgBox('DxGuardRules', 'Добавление записей в этой форме запрещено.');
 end;
 
 procedure DGR_FormBeforeEdit(Sender: TObject);
@@ -243,30 +429,177 @@ begin
 
   Data := DGR_FormArr[n];
 
+  // Явный запрет изменения — операцию не пускаем.
+  if DGR_HasExactRule(TdxForm(Sender), 'Запретить изменение') then
+    DGR_BlockNow('Изменение записей в этой форме запрещено.');
+
+  // «Только чтение»: если форма открывается в отдельном окне (представление
+  // «Только таблица»), разрешаем войти в режим редактирования, чтобы окно
+  // открылось, а поля заблокируем в OnAfterEdit / OnShow.
+  if DGR_IsReadOnly(TdxForm(Sender)) and (TdxForm(Sender).EditWindow = nil) then
+    DGR_BlockNow('Изменение записей в этой форме запрещено.');
+
+  if DGR_IsReadOnly(TdxForm(Sender)) then
+    MsgBox('DxGuardRules', 'Доступ к редактированию отсутствует. Форма открыта только для просмотра.');
+
   if Data.OldBeforeEdit <> nil then
   try
-    Data.Skip := True;
+    DGR_FormArr[n].Skip := True;
     try
       Data.OldBeforeEdit(Sender);
     except
     end;
   finally
-    Data.Skip := False;
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
+  end;
+end;
+
+procedure DGR_FormAfterEdit(Sender: TObject);
+var
+  n:    Integer;
+  Data: TDGRFormRestrict;
+  Fm:   TdxForm;
+begin
+  n := DGR_FindForm(Sender);
+  if n < 0 then Exit;
+
+  Data := DGR_FormArr[n];
+
+  if Data.OldAfterEdit <> nil then
+  try
+    DGR_FormArr[n].Skip := True;
+    try
+      Data.OldAfterEdit(Sender);
+    except
+    end;
+  finally
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
   end;
 
-  if DGR_ShouldBlock(TdxForm(Sender), 'Запретить изменение') then
-    MsgBox('DxGuardRules', 'Изменение записей в этой форме запрещено.');
+  Fm := TdxForm(Sender);
+  if DGR_IsReadOnly(Fm) and not DGR_HasExactRule(Fm, 'Запретить изменение') then
+    DGR_ApplyReadOnlyByIdx(n);
+end;
+
+procedure DGR_FormBeforePost(Sender: TObject);
+var
+  n:    Integer;
+  Data: TDGRFormRestrict;
+  Fm:   TdxForm;
+begin
+  n := DGR_FindForm(Sender);
+  if n < 0 then Exit;
+
+  Data := DGR_FormArr[n];
+  Fm := TdxForm(Sender);
+
+  if Fm.State = dsInsert then
+  begin
+    if DGR_ShouldBlock(Fm, 'Запретить добавление') then
+      DGR_BlockNow('Добавление записей в этой форме запрещено.');
+  end
+  else if (Fm.State = dsEdit) and Fm.Modified then
+  begin
+    if DGR_ShouldBlock(Fm, 'Запретить изменение') then
+      DGR_BlockNow('Изменение записей в этой форме запрещено.');
+  end;
+
+  if Data.OldBeforePost <> nil then
+  try
+    DGR_FormArr[n].Skip := True;
+    try
+      Data.OldBeforePost(Sender);
+    except
+    end;
+  finally
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
+  end;
+end;
+
+procedure DGR_EditWindowShow(Sender: TObject);
+var
+  n:    Integer;
+  Data: TDGRFormRestrict;
+  Fm:   TdxForm;
+begin
+  if not (Sender is TEditWindow) then Exit;
+  Fm := TEditWindow(Sender).Form;
+  n := DGR_FindForm(Fm);
+  if n < 0 then Exit;
+
+  Data := DGR_FormArr[n];
+
+  if Data.OldEditShow <> nil then
+  try
+    DGR_FormArr[n].Skip := True;
+    try
+      Data.OldEditShow(Sender);
+    except
+    end;
+  finally
+    if n < Length(DGR_FormArr) then
+      DGR_FormArr[n].Skip := False;
+  end;
+
+  if DGR_IsReadOnly(Fm) and not DGR_HasExactRule(Fm, 'Запретить изменение') then
+    DGR_ApplyReadOnlyByIdx(n);
 end;
 
 // ------------------------------------------------------------
 // ГЛОБАЛЬНЫЕ ОБРАБОТЧИКИ
 // ------------------------------------------------------------
 
-procedure DGR_OnCreateForm(Sender: TObject; Form: TdxForm);
+procedure DGR_AttachForm(Form: TdxForm);
 var
   Rules: array of TDGRRule;
   Data:  TDGRFormRestrict;
   n:     Integer;
+begin
+  if Form = nil then Exit;
+  if DGR_FindForm(Form) >= 0 then Exit;
+
+  Rules := DGR_GetRulesForForm(Form.FormCaption);
+  if Length(Rules) = 0 then Exit;
+
+  Data.Fm              := Form;
+  Data.Rules           := Rules;
+  Data.Skip            := False;
+  Data.ROActive        := False;
+  SetLength(Data.ROComps, 0);
+  Data.OldStateChange  := Form.OnStateChange;
+  Data.OldBeforeDelete := Form.OnBeforeDelete;
+  Data.OldBeforeInsert := Form.OnBeforeInsert;
+  Data.OldBeforeEdit   := Form.OnBeforeEdit;
+  Data.OldAfterEdit    := Form.OnAfterEdit;
+  Data.OldBeforePost   := Form.OnBeforePost;
+
+  Form.OnStateChange  := @DGR_FormStateChange;
+  Form.OnBeforeDelete := @DGR_FormBeforeDelete;
+  Form.OnBeforeInsert := @DGR_FormBeforeInsert;
+  Form.OnBeforeEdit   := @DGR_FormBeforeEdit;
+  Form.OnAfterEdit    := @DGR_FormAfterEdit;
+  Form.OnBeforePost   := @DGR_FormBeforePost;
+
+  if Form.EditWindow <> nil then
+  begin
+    Data.OldEditShow := Form.EditWindow.OnShow;
+    Form.EditWindow.OnShow := @DGR_EditWindowShow;
+  end
+  else
+    Data.OldEditShow := nil;
+
+  n := Length(DGR_FormArr);
+  SetLength(DGR_FormArr, n + 1);
+  DGR_FormArr[n] := Data;
+
+  DGR_UpdateMenu(Form);
+  DGR_SyncReadOnlyByIdx(n);
+end;
+
+procedure DGR_OnCreateForm(Sender: TObject; Form: TdxForm);
 begin
   if DGR_OldOnCreateForm <> nil then
   try
@@ -275,28 +608,22 @@ begin
   end;
 
   if DGR_DisableAction then Exit;
+  DGR_AttachForm(Form);
+end;
 
-  Rules := DGR_GetRulesForForm(Form.FormCaption);
-  if Length(Rules) = 0 then Exit;
+procedure DGR_FatalError(Sender: TObject; const Msg: String; var Accept: Boolean);
+begin
+  if Pos('DGR_BLOCK', Msg) > 0 then
+  begin
+    Accept := True;
+    Exit;
+  end;
 
-  Data.Fm              := Form;
-  Data.Rules           := Rules;
-  Data.Skip            := False;
-  Data.OldStateChange  := Form.OnStateChange;
-  Data.OldBeforeDelete := Form.OnBeforeDelete;
-  Data.OldBeforeInsert := Form.OnBeforeInsert;
-  Data.OldBeforeEdit   := Form.OnBeforeEdit;
-
-  Form.OnStateChange  := @DGR_FormStateChange;
-  Form.OnBeforeDelete := @DGR_FormBeforeDelete;
-  Form.OnBeforeInsert := @DGR_FormBeforeInsert;
-  Form.OnBeforeEdit   := @DGR_FormBeforeEdit;
-
-  n := Length(DGR_FormArr);
-  SetLength(DGR_FormArr, n + 1);
-  DGR_FormArr[n] := Data;
-
-  DGR_UpdateMenu(Form);
+  if DGR_OldFatalError <> nil then
+  try
+    DGR_OldFatalError(Sender, Msg, Accept);
+  except
+  end;
 end;
 
 procedure DGR_DBClose(Sender: TObject);
@@ -313,7 +640,8 @@ end;
 
 function DxGuardRules(Rules: TVariantArray2d): Boolean;
 var
-  i: Integer;
+  i:        Integer;
+  NewRules: array of TDGRRule;
 begin
   Result := False;
 
@@ -327,11 +655,34 @@ begin
       DGR_Rules[i].Action    := VarToStr(Rules[i][2]);
     end;
 
-    DGR_OldOnCreateForm := MainWindow.OnCreateForm;
-    MainWindow.OnCreateForm := @DGR_OnCreateForm;
+    if not DGR_Hooked then
+    begin
+      DGR_Hooked := True;
 
-    DGR_OldDBClose := MainWindow.OnDatabaseClose;
-    MainWindow.OnDatabaseClose := @DGR_DBClose;
+      DGR_OldOnCreateForm := MainWindow.OnCreateForm;
+      MainWindow.OnCreateForm := @DGR_OnCreateForm;
+
+      DGR_OldDBClose := MainWindow.OnDatabaseClose;
+      MainWindow.OnDatabaseClose := @DGR_DBClose;
+
+      DGR_OldFatalError := MainWindow.OnFatalError;
+      MainWindow.OnFatalError := @DGR_FatalError;
+    end;
+
+    // Пересчитать правила для уже подключённых форм
+    for i := 0 to High(DGR_FormArr) do
+    begin
+      NewRules := DGR_GetRulesForForm(DGR_FormArr[i].Fm.FormCaption);
+      DGR_FormArr[i].Rules := NewRules;
+      DGR_UpdateMenu(DGR_FormArr[i].Fm);
+      DGR_SyncReadOnlyByIdx(i);
+    end;
+
+    // Подключить формы, которые уже открыты на момент запуска действия
+    if MainWindow <> nil then
+      for i := 0 to MainWindow.Pages.PageCount - 1 do
+        if MainWindow.FormViews[i].Form <> nil then
+          DGR_AttachForm(MainWindow.FormViews[i].Form);
 
     Result := True;
   finally
