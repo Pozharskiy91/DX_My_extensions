@@ -1,0 +1,950 @@
+{@module
+Author=Developer
+Version=1.0
+Description=Логирование изменений записей формы в журнал изменений.
+Настраиваемое действие формы: запись действий (создание, редактирование,
+удаление), изменённых полей основной формы и снимков подчинённой таблицы
+(«До» / «После») в выбранную форму журнала.
+@}
+
+{@action
+Id=C485245F-2B30-4805-9528-595CBC17006A
+Target=form
+OrigName=FormChangeLogger
+Name=Логирование изменений формы
+Group=Логирование
+UI=<ui>
+  <divider caption="Журнал изменений"/>
+  <form name="LogForm" caption="Форма журнала изменений" required="1" texthint="Форма, в которую будут записываться записи журнала"/>
+  <field name="LogField" caption="Поле для записи лога (dxMemo)" source="LogForm" filter="text" required="1" texthint="Поле типа «Заметка» (dxMemo), в которое будет записываться действие, форма, пользователь, дата/время и изменения"/>
+
+  <divider caption="Отслеживание основной формы"/>
+  <grid name="MainFields" caption="Отслеживаемые поля формы" height="180">
+    <field name="MainField" caption="Поле формы" required="1"/>
+  </grid>
+  <grid name="IdFields" caption="Поля идентификации записи" height="140">
+    <field name="IdField" caption="Поле формы" required="1"/>
+  </grid>
+
+  <divider caption="Отслеживание подчиненной таблицы"/>
+  <checkbox name="TrackDetail" caption="Отслеживать подчиненную таблицу" defaultvalue="0" texthint="Включить логирование изменений подчиненной таблицы"/>
+  <childform name="DetailForm" caption="Отслеживаемая подчиненная форма" texthint="Выберите подчиненную форму, изменения которой нужно отслеживать"/>
+  <grid name="DetailFields" caption="Отслеживаемые поля подчиненной формы" height="180">
+    <field name="DetailField" caption="Поле подчиненной формы" source="DetailForm" required="1"/>
+  </grid>
+  <childform name="BeforeTable" caption="Таблица журнала «До»" source="LogForm" texthint="Подчиненная форма журнала, в которую записывается снимок «До»"/>
+  <field name="BeforeField" caption="Поле таблицы «До»" source="BeforeTable" filter="text" texthint="Поле для записи строк снимка «До». Если пусто — используется поле «Значение полей»"/>
+  <childform name="AfterTable" caption="Таблица журнала «После»" source="LogForm" texthint="Подчиненная форма журнала, в которую записывается снимок «После»"/>
+  <field name="AfterField" caption="Поле таблицы «После»" source="AfterTable" filter="text" texthint="Поле для записи строк снимка «После». Если пусто — используется поле «Значение полей»"/>
+
+  <if expr="GetText(TrackDetail)='1' & GetText(DetailForm)=''"
+      msg="Выберите отслеживаемую подчиненную форму."
+      focus="DetailForm"/>
+  <if expr="GetText(TrackDetail)='1' & GetRowCount(DetailFields)=0"
+      msg="Добавьте хотя бы одно отслеживаемое поле подчиненной формы."
+      focus="DetailFields"/>
+  <if expr="GetText(TrackDetail)='1' & GetText(BeforeTable)=''"
+      msg="Выберите таблицу журнала для данных «До»."
+      focus="BeforeTable"/>
+  <if expr="GetText(TrackDetail)='1' & GetText(AfterTable)=''"
+      msg="Выберите таблицу журнала для данных «После»."
+      focus="AfterTable"/>
+</ui>
+Description=<html>
+<b>Логирование изменений формы v1.0</b><br/><br/>
+
+<b>Назначение:</b><br/>
+Подключаемое действие формы (добавляется в «Действия формы») для ведения журнала изменений записей.<br/><br/>
+
+<b>Что записывается:</b><br/>
+• В выбранное поле (dxMemo) формы журнала — одним текстом:<br/>
+&nbsp;&nbsp;Действие (Создание / Редактирование / Удаление), название формы, пользователь,
+дата и время изменения, поля идентификации (при редактировании), изменения полей основной формы.<br/>
+• Для подчинённой таблицы — снимки строк «До» и «После» в выбранные подчинённые таблицы формы журнала.<br/><br/>
+
+<b>Как настроить:</b><br/>
+1. Укажите <b>Форму журнала изменений</b> и <b>Поле для записи лога</b> (заметка/dxMemo).<br/>
+2. В таблице <b>«Отслеживаемые поля формы»</b> перечислите поля основной формы.<br/>
+3. При необходимости заполните <b>«Поля идентификации записи»</b> — они добавляются в лог при редактировании.<br/>
+4. Для отслеживания подчинённой таблицы отметьте <b>«Отслеживать подчиненную таблицу»</b>,
+выберите подчинённую форму, её отслеживаемые поля и таблицы журнала для данных «До» и «После».<br/><br/>
+
+<b>Примечания:</b><br/>
+• Если менялась только подчинённая таблица, запись в журнал создаётся с идентификацией основной записи и отметкой об изменении таблицы.<br/>
+• Если изменений нет ни по основной, ни по подчинённой форме — запись в журнал не создаётся.<br/>
+• Для полей-объектов (lookup) записывается отображаемое значение.<br/>
+• Форма журнала должна допускать сохранение записи при заполнении только выбранного поля и таблиц «До»/«После» (обязательные поля — со значениями по умолчанию).<br/>
+• Запись в журнал выполняется отложенно (TTimer), после завершения Post.
+</html>
+@}
+
+const
+  FLL_DEFAULT_DETAIL_FIELD = 'Значение полей';
+
+type
+  TFLMainSnapshot = record
+    FieldName:       String;
+    OldDisplayValue: String;
+  end;
+
+  TFLDetailRowSnapshot = record
+    Text: String;
+  end;
+
+  TFLPendingLog = record
+    Fm:              TdxForm;
+    ActionType:      String;
+    ChangesText:     String;
+    IdText:          String;
+    FormCaption:     String;
+    UserName:        String;
+    ChangeTime:      String;
+    LogFormName:     String;
+    LogField:        String;
+    TrackDetail:     Boolean;
+    DetailFormName:  String;
+    DetailFields:    array of String;
+    BeforeTable:     String;
+    BeforeField:     String;
+    AfterTable:      String;
+    AfterField:      String;
+    SnapshotsBefore: array of TFLDetailRowSnapshot;
+    SnapshotsAfter:  array of TFLDetailRowSnapshot;
+    Valid:           Boolean;
+  end;
+
+  TFLLoggerData = record
+    Fm:              TdxForm;
+    LogFormName:     String;
+    LogField:        String;
+    MainFields:      array of String;
+    IdFields:        array of String;
+    TrackDetail:     Boolean;
+    DetailFormName:  String;
+    DetailFields:    array of String;
+    BeforeTable:     String;
+    BeforeField:     String;
+    AfterTable:      String;
+    AfterField:      String;
+    Skip:            Boolean;
+    WasInsert:       Boolean;
+    MainSnapshots:   array of TFLMainSnapshot;
+    SnapshotsBefore: array of TFLDetailRowSnapshot;
+    OldBeforeEdit:   TNotifyEvent;
+    OldBeforePost:   TNotifyEvent;
+    OldAfterPost:    TNotifyEvent;
+    OldBeforeDelete: TNotifyEvent;
+    OldAfterDelete:  TNotifyEvent;
+    OldBeforeInsert: TNotifyEvent;
+  end;
+
+var
+  FLL_LoggerArr:    array of TFLLoggerData;
+  FLL_PendingLog:   TFLPendingLog;
+  FLL_LogTimer:     TTimer;
+  FLL_Hooked:       Boolean;
+  FLL_OldDBClose:   TNotifyEvent;
+
+// ------------------------------------------------------------
+// ВСПОМОГАТЕЛЬНЫЕ
+// ------------------------------------------------------------
+
+function FLL_VarToDisplayStr(V: Variant): String;
+begin
+  Result := '';
+  if VarIsNull(V) or VarIsEmpty(V) then Exit;
+  case VarType(V) of
+    varInteger: Result := VarToStr(V);
+    varBoolean: if V = true then Result := '1' else Result := '0';
+    varString:  Result := VarToStr(V);
+    varDouble:  Result := FormatFloat('0.####', V);
+    varDate:
+      if DateToStr(V) = '30.12.1899' then
+        Result := TimeToStr(V)
+      else
+        Result := DateToStr(V);
+    else Result := VarToStr(V);
+  end;
+end;
+
+function FLL_FindLoggerData(AForm: TObject): Integer;
+var
+  i: Integer;
+begin
+  Result := -1;
+  for i := High(FLL_LoggerArr) downto 0 do
+    if (FLL_LoggerArr[i].Fm = AForm) and not FLL_LoggerArr[i].Skip then
+    begin
+      Result := i;
+      Exit;
+    end;
+end;
+
+procedure FLL_CallOld(n: Integer; OldEvent: TNotifyEvent; Sender: TObject);
+var
+  Data: TFLLoggerData;
+begin
+  if OldEvent = nil then Exit;
+
+  Data := FLL_LoggerArr[n];
+  Data.Skip := True;
+  FLL_LoggerArr[n] := Data;
+  try
+    OldEvent(Sender);
+  finally
+    if n < Length(FLL_LoggerArr) then
+    begin
+      Data := FLL_LoggerArr[n];
+      Data.Skip := False;
+      FLL_LoggerArr[n] := Data;
+    end;
+  end;
+end;
+
+function FLL_GetRawValue(Fm: TdxForm; const FieldName: String): Variant;
+begin
+  Result := Null;
+  if (Fm = nil) or (FieldName = '') then Exit;
+  try
+    Result := Fm.Fields[FieldName];
+  except
+    Result := Null;
+  end;
+end;
+
+// Отображаемое значение поля (для lookup — через форму-источник)
+function FLL_GetDisplayValue(Fm: TdxForm; const FieldName: String): String;
+var
+  Comp:   TComponent;
+  Lcb:    TdxLookupComboBox;
+  KeyVal: Variant;
+  SrcFm:  TdxForm;
+begin
+  Result := '';
+  if (Fm = nil) or (FieldName = '') then Exit;
+
+  Comp := nil;
+  try
+    Comp := Fm.FindComponentByFieldName(FieldName);
+  except
+    Comp := nil;
+  end;
+
+  if (Comp = nil) or not (Comp is TdxLookupComboBox) then
+  begin
+    Result := FLL_VarToDisplayStr(FLL_GetRawValue(Fm, FieldName));
+    Exit;
+  end;
+
+  Lcb := TdxLookupComboBox(Comp);
+
+  KeyVal := FLL_GetRawValue(Fm, FieldName);
+  if VarIsNull(KeyVal) or VarIsEmpty(KeyVal) then
+    Exit;
+
+  SrcFm := nil;
+  try
+    SrcFm := TdxForm.Create(Lcb.SourceFormName);
+    try
+      SrcFm.OpenRecord(KeyVal);
+      if SrcFm.RecordCount > 0 then
+        Result := FLL_VarToDisplayStr(SrcFm.Fields[Lcb.SourceFieldName])
+      else
+        Result := FLL_VarToDisplayStr(KeyVal);
+    except
+      Result := FLL_VarToDisplayStr(KeyVal);
+    end;
+  except
+    Result := FLL_VarToDisplayStr(KeyVal);
+  end;
+
+  if SrcFm <> nil then
+  begin
+    try
+      SrcFm.Close;
+    except
+    end;
+    SrcFm.Free;
+  end;
+end;
+
+// ------------------------------------------------------------
+// СНИМКИ ОСНОВНОЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure FLL_TakeMainSnapshot(n: Integer);
+var
+  Data: TFLLoggerData;
+  i:    Integer;
+begin
+  Data := FLL_LoggerArr[n];
+  SetLength(Data.MainSnapshots, Length(Data.MainFields));
+  for i := 0 to High(Data.MainFields) do
+  begin
+    Data.MainSnapshots[i].FieldName := Data.MainFields[i];
+    Data.MainSnapshots[i].OldDisplayValue :=
+      FLL_GetDisplayValue(Data.Fm, Data.MainFields[i]);
+  end;
+  FLL_LoggerArr[n] := Data;
+end;
+
+function FLL_BuildChanges(n: Integer): String;
+var
+  Data: TFLLoggerData;
+  i:    Integer;
+  OldStr, NewStr: String;
+begin
+  Result := '';
+  Data := FLL_LoggerArr[n];
+
+  for i := 0 to High(Data.MainSnapshots) do
+  begin
+    OldStr := Data.MainSnapshots[i].OldDisplayValue;
+    NewStr := FLL_GetDisplayValue(Data.Fm, Data.MainSnapshots[i].FieldName);
+
+    if OldStr <> NewStr then
+    begin
+      if Result <> '' then
+        Result := Result + #13#10;
+      Result := Result + '  • ' + Data.MainSnapshots[i].FieldName + ':' + #13#10 +
+        '    До: "' + OldStr + '"' + #13#10 +
+        '    После: "' + NewStr + '"';
+    end;
+  end;
+end;
+
+function FLL_BuildCurrentFields(n: Integer): String;
+var
+  Data: TFLLoggerData;
+  i:    Integer;
+  FieldValue: String;
+begin
+  Result := '';
+  Data := FLL_LoggerArr[n];
+
+  for i := 0 to High(Data.MainFields) do
+  begin
+    FieldValue := FLL_GetDisplayValue(Data.Fm, Data.MainFields[i]);
+    if Result <> '' then
+      Result := Result + #13#10;
+    Result := Result + '  • ' + Data.MainFields[i] + ': "' + FieldValue + '"';
+  end;
+end;
+
+function FLL_BuildSnapshotFields(n: Integer): String;
+var
+  Data: TFLLoggerData;
+  i:    Integer;
+begin
+  Result := '';
+  Data := FLL_LoggerArr[n];
+
+  for i := 0 to High(Data.MainSnapshots) do
+  begin
+    if Result <> '' then
+      Result := Result + #13#10;
+    Result := Result + '  • ' + Data.MainSnapshots[i].FieldName + ': "' +
+      Data.MainSnapshots[i].OldDisplayValue + '"';
+  end;
+end;
+
+function FLL_BuildIdentifier(n: Integer): String;
+var
+  Data: TFLLoggerData;
+  i:    Integer;
+  FieldName, FieldValue: String;
+begin
+  Result := '';
+  Data := FLL_LoggerArr[n];
+
+  if Length(Data.IdFields) = 0 then Exit;
+
+  Result := 'Идентификация записи:';
+  for i := 0 to High(Data.IdFields) do
+  begin
+    FieldName := Data.IdFields[i];
+    FieldValue := FLL_GetDisplayValue(Data.Fm, FieldName);
+    Result := Result + #13#10 + '  • ' + FieldName + ': "' + FieldValue + '"';
+  end;
+end;
+
+// Если поля идентификации не заданы — показываем значения
+// отслеживаемых полей основной формы
+function FLL_BuildFallbackIdentifier(n: Integer): String;
+begin
+  Result := FLL_BuildIdentifier(n);
+  if Result <> '' then Exit;
+
+  Result := FLL_BuildCurrentFields(n);
+  if Result <> '' then
+    Result := 'Значения полей формы:' + #13#10 + Result;
+end;
+
+// ------------------------------------------------------------
+// СНИМОК ПОДЧИНЁННОЙ ФОРМЫ
+// ------------------------------------------------------------
+
+function FLL_TakeDetailSnapshot(Fm: TdxForm;
+  TrackDetail: Boolean; const DetailFormName: String;
+  const DetailFields: array of String): array of TFLDetailRowSnapshot;
+var
+  DetailFm: TdxForm;
+  Res:      array of TFLDetailRowSnapshot;
+  j, i:     Integer;
+  RowText, FieldValue: String;
+begin
+  SetLength(Res, 0);
+  if (not TrackDetail) or (Fm = nil) or (DetailFormName = '') then
+  begin
+    Result := Res;
+    Exit;
+  end;
+
+  DetailFm := nil;
+  try
+    DetailFm := Fm.Forms[DetailFormName];
+    if DetailFm = nil then
+    begin
+      Result := Res;
+      Exit;
+    end;
+
+    if not DetailFm.Opened then
+      DetailFm.Open;
+
+    if DetailFm.RecordCount > 0 then
+    begin
+      DetailFm.MoveFirst;
+      while not DetailFm.EOF do
+      begin
+        SetLength(Res, Length(Res) + 1);
+        j := High(Res);
+
+        RowText := '';
+        for i := 0 to High(DetailFields) do
+        begin
+          FieldValue := FLL_GetDisplayValue(DetailFm, DetailFields[i]);
+          if RowText <> '' then
+            RowText := RowText + ' | ';
+          RowText := RowText + DetailFields[i] + ': ' + FieldValue;
+        end;
+
+        Res[j].Text := RowText;
+        DetailFm.MoveNext;
+      end;
+    end;
+  except
+  end;
+
+  Result := Res;
+end;
+
+// Состав и значения строк идентичны без учёта ПОРЯДКА строк
+function FLL_DetailSnapshotsEqual(const A, B: array of TFLDetailRowSnapshot): Boolean;
+var
+  i, j, N: Integer;
+  A2, B2:  array of TFLDetailRowSnapshot;
+  Tmp:     TFLDetailRowSnapshot;
+begin
+  Result := False;
+  N := Length(A);
+  if N <> Length(B) then Exit;
+  if N = 0 then
+  begin
+    Result := True;
+    Exit;
+  end;
+
+  SetLength(A2, N);
+  SetLength(B2, N);
+  for i := 0 to N - 1 do
+  begin
+    A2[i] := A[i];
+    B2[i] := B[i];
+  end;
+
+  for i := 0 to N - 2 do
+    for j := 0 to N - 2 - i do
+    begin
+      if A2[j].Text > A2[j + 1].Text then
+      begin
+        Tmp := A2[j]; A2[j] := A2[j + 1]; A2[j + 1] := Tmp;
+      end;
+      if B2[j].Text > B2[j + 1].Text then
+      begin
+        Tmp := B2[j]; B2[j] := B2[j + 1]; B2[j + 1] := Tmp;
+      end;
+    end;
+
+  for i := 0 to N - 1 do
+    if A2[i].Text <> B2[i].Text then Exit;
+
+  Result := True;
+end;
+
+// ------------------------------------------------------------
+// ФОРМИРОВАНИЕ ЗАПИСИ ЖУРНАЛА
+// ------------------------------------------------------------
+
+function FLL_AppendBlock(const Current, BlockText: String): String;
+begin
+  if BlockText = '' then
+    Result := Current
+  else if Current = '' then
+    Result := BlockText
+  else
+    Result := Current + #13#10#13#10 + BlockText;
+end;
+
+procedure FLL_FillLogDetail(DetailFm: TdxForm; const FieldName: String;
+  Snapshots: array of TFLDetailRowSnapshot);
+var
+  j: Integer;
+  FN: String;
+begin
+  if (DetailFm = nil) or (Length(Snapshots) = 0) then Exit;
+
+  FN := Trim(FieldName);
+  if FN = '' then FN := FLL_DEFAULT_DETAIL_FIELD;
+
+  for j := 0 to High(Snapshots) do
+  begin
+    try
+      DetailFm.Append;
+      DetailFm.Fields[FN] := Snapshots[j].Text;
+      DetailFm.Post;
+    except
+      try
+        DetailFm.Cancel;
+      except
+      end;
+    end;
+  end;
+end;
+
+procedure FLL_ClearPending;
+begin
+  FLL_PendingLog.Valid := False;
+  SetLength(FLL_PendingLog.SnapshotsBefore, 0);
+  SetLength(FLL_PendingLog.SnapshotsAfter, 0);
+  SetLength(FLL_PendingLog.DetailFields, 0);
+end;
+
+procedure FLL_DoWriteToLog;
+var
+  LogFm:        TdxForm;
+  BeforeFm:     TdxForm;
+  AfterFm:      TdxForm;
+  DetailChanged, HasChanges: Boolean;
+  Header, Body, FinalText: String;
+begin
+  if not FLL_PendingLog.Valid then Exit;
+
+  // Снимок «После» делаем в таймере, когда DX завершит
+  // применение изменений строк подчинённой таблицы
+  if FLL_PendingLog.ActionType <> 'Удаление' then
+    FLL_PendingLog.SnapshotsAfter := FLL_TakeDetailSnapshot(
+      FLL_PendingLog.Fm, FLL_PendingLog.TrackDetail,
+      FLL_PendingLog.DetailFormName, FLL_PendingLog.DetailFields)
+  else
+    SetLength(FLL_PendingLog.SnapshotsAfter, 0);
+
+  DetailChanged := not FLL_DetailSnapshotsEqual(
+    FLL_PendingLog.SnapshotsBefore, FLL_PendingLog.SnapshotsAfter);
+
+  HasChanges := (FLL_PendingLog.ActionType = 'Создание') or
+                (FLL_PendingLog.ActionType = 'Удаление') or
+                (Trim(FLL_PendingLog.ChangesText) <> '') or
+                DetailChanged;
+
+  if not HasChanges then
+  begin
+    FLL_ClearPending;
+    Exit;
+  end;
+
+  Header := 'Действие: ' + FLL_PendingLog.ActionType + #13#10 +
+            'Форма: ' + FLL_PendingLog.FormCaption + #13#10 +
+            'Пользователь: ' + FLL_PendingLog.UserName + #13#10 +
+            'Дата и время: ' + FLL_PendingLog.ChangeTime;
+
+  Body := '';
+  if FLL_PendingLog.ActionType = 'Редактирование' then
+  begin
+    if Trim(FLL_PendingLog.IdText) <> '' then
+      Body := FLL_AppendBlock(Body, FLL_PendingLog.IdText);
+
+    if DetailChanged then
+      Body := FLL_AppendBlock(Body,
+        'Подчиненная таблица: "' + FLL_PendingLog.DetailFormName + '" (изменена)');
+
+    if Trim(FLL_PendingLog.ChangesText) <> '' then
+      Body := FLL_AppendBlock(Body,
+        'Изменения:' + #13#10 + FLL_PendingLog.ChangesText);
+  end
+  else
+  begin
+    if Trim(FLL_PendingLog.ChangesText) <> '' then
+      Body := FLL_AppendBlock(Body,
+        'Значения полей:' + #13#10 + FLL_PendingLog.ChangesText);
+  end;
+
+  FinalText := Header;
+  if Body <> '' then
+    FinalText := FinalText + #13#10#13#10 + Body;
+
+  LogFm := nil;
+  try
+    LogFm := TdxForm.Create(FLL_PendingLog.LogFormName);
+    LogFm.Open;
+    LogFm.Append;
+
+    if FLL_PendingLog.LogField <> '' then
+      LogFm.Fields[FLL_PendingLog.LogField] := FinalText;
+
+    // Таблица журнала «До»
+    BeforeFm := nil;
+    if (FLL_PendingLog.ActionType <> 'Создание') and
+       (FLL_PendingLog.BeforeTable <> '') and
+       (Length(FLL_PendingLog.SnapshotsBefore) > 0) then
+    begin
+      try
+        BeforeFm := LogFm.Forms[FLL_PendingLog.BeforeTable];
+      except
+        BeforeFm := nil;
+      end;
+      if BeforeFm <> nil then
+        FLL_FillLogDetail(BeforeFm, FLL_PendingLog.BeforeField,
+          FLL_PendingLog.SnapshotsBefore);
+    end;
+
+    // Таблица журнала «После»
+    AfterFm := nil;
+    if (FLL_PendingLog.ActionType <> 'Удаление') and
+       (FLL_PendingLog.AfterTable <> '') and
+       (Length(FLL_PendingLog.SnapshotsAfter) > 0) then
+    begin
+      try
+        AfterFm := LogFm.Forms[FLL_PendingLog.AfterTable];
+      except
+        AfterFm := nil;
+      end;
+      if AfterFm <> nil then
+        FLL_FillLogDetail(AfterFm, FLL_PendingLog.AfterField,
+          FLL_PendingLog.SnapshotsAfter);
+    end;
+
+    LogFm.Post;
+  except
+  finally
+    if LogFm <> nil then
+    begin
+      try
+        LogFm.Close;
+      except
+      end;
+      LogFm.Free;
+    end;
+    FLL_ClearPending;
+  end;
+end;
+
+procedure FLL_LogTimerTick(Sender: TObject);
+begin
+  TTimer(Sender).Enabled := False;
+  FLL_DoWriteToLog;
+end;
+
+procedure FLL_QueueLog(Fm: TdxForm; const ActionType, ChangesText: String; n: Integer);
+var
+  Data: TFLLoggerData;
+begin
+  Data := FLL_LoggerArr[n];
+
+  FLL_ClearPending;
+
+  FLL_PendingLog.Fm              := Fm;
+  FLL_PendingLog.ActionType      := ActionType;
+  FLL_PendingLog.ChangesText     := ChangesText;
+  FLL_PendingLog.FormCaption     := Fm.FormCaption;
+  FLL_PendingLog.UserName        := GetCurrentUser();
+  FLL_PendingLog.ChangeTime      := FormatDateTime('dd.mm.yyyy hh:nn:ss', Now);
+  FLL_PendingLog.LogFormName     := Data.LogFormName;
+  FLL_PendingLog.LogField        := Data.LogField;
+  FLL_PendingLog.TrackDetail     := Data.TrackDetail;
+  FLL_PendingLog.DetailFormName  := Data.DetailFormName;
+  FLL_PendingLog.DetailFields    := Data.DetailFields;
+  FLL_PendingLog.BeforeTable     := Data.BeforeTable;
+  FLL_PendingLog.BeforeField     := Data.BeforeField;
+  FLL_PendingLog.AfterTable      := Data.AfterTable;
+  FLL_PendingLog.AfterField      := Data.AfterField;
+  FLL_PendingLog.SnapshotsBefore := Data.SnapshotsBefore;
+
+  if ActionType = 'Редактирование' then
+    FLL_PendingLog.IdText := FLL_BuildFallbackIdentifier(n)
+  else
+    FLL_PendingLog.IdText := '';
+
+  FLL_PendingLog.Valid := True;
+
+  if FLL_LogTimer = nil then
+  begin
+    FLL_LogTimer := TTimer.Create(nil);
+    FLL_LogTimer.Interval := 150;
+    FLL_LogTimer.OnTimer  := @FLL_LogTimerTick;
+  end;
+  FLL_LogTimer.Enabled := False;
+  FLL_LogTimer.Enabled := True;
+end;
+
+// ------------------------------------------------------------
+// ОБРАБОТЧИКИ СОБЫТИЙ ФОРМЫ
+// ------------------------------------------------------------
+
+procedure FLL_BeforeInsert(Sender: TObject);
+var
+  n:    Integer;
+  Data: TFLLoggerData;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLL_LoggerArr[n];
+  Data.WasInsert := True;
+  SetLength(Data.MainSnapshots, 0);
+  SetLength(Data.SnapshotsBefore, 0);
+  FLL_LoggerArr[n] := Data;
+
+  FLL_CallOld(n, Data.OldBeforeInsert, Sender);
+end;
+
+procedure FLL_BeforeEdit(Sender: TObject);
+var
+  n:      Integer;
+  Data:   TFLLoggerData;
+  Fields: array of String;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLL_LoggerArr[n];
+  Data.WasInsert := False;
+  FLL_LoggerArr[n] := Data;
+
+  FLL_CallOld(n, Data.OldBeforeEdit, Sender);
+
+  // Снимок «До» переснимается для каждой редактируемой записи
+  FLL_TakeMainSnapshot(n);
+
+  Data := FLL_LoggerArr[n];
+  Fields := Data.DetailFields;
+  Data.SnapshotsBefore := FLL_TakeDetailSnapshot(
+    Data.Fm, Data.TrackDetail, Data.DetailFormName, Fields);
+  FLL_LoggerArr[n] := Data;
+end;
+
+procedure FLL_BeforePost(Sender: TObject);
+var
+  n: Integer;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+  FLL_CallOld(n, FLL_LoggerArr[n].OldBeforePost, Sender);
+end;
+
+procedure FLL_AfterPost(Sender: TObject);
+var
+  n:           Integer;
+  Data:        TFLLoggerData;
+  ActionType:  String;
+  ChangesText: String;
+  OldEvent:    TNotifyEvent;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLL_LoggerArr[n];
+
+  if Data.WasInsert then
+  begin
+    ActionType  := 'Создание';
+    ChangesText := FLL_BuildCurrentFields(n);
+  end
+  else
+  begin
+    ActionType  := 'Редактирование';
+    ChangesText := FLL_BuildChanges(n);
+  end;
+
+  // Снимок «После» и решение о записи — в таймере
+  FLL_QueueLog(Data.Fm, ActionType, ChangesText, n);
+
+  Data.WasInsert := False;
+  SetLength(Data.MainSnapshots, 0);
+  OldEvent := Data.OldAfterPost;
+  FLL_LoggerArr[n] := Data;
+
+  FLL_CallOld(n, OldEvent, Sender);
+end;
+
+procedure FLL_BeforeDelete(Sender: TObject);
+var
+  n:      Integer;
+  Data:   TFLLoggerData;
+  Fields: array of String;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLL_LoggerArr[n];
+  Data.WasInsert := False;
+  FLL_LoggerArr[n] := Data;
+
+  FLL_CallOld(n, Data.OldBeforeDelete, Sender);
+
+  FLL_TakeMainSnapshot(n);
+
+  Data := FLL_LoggerArr[n];
+  Fields := Data.DetailFields;
+  Data.SnapshotsBefore := FLL_TakeDetailSnapshot(
+    Data.Fm, Data.TrackDetail, Data.DetailFormName, Fields);
+  FLL_LoggerArr[n] := Data;
+end;
+
+procedure FLL_AfterDelete(Sender: TObject);
+var
+  n:        Integer;
+  Data:     TFLLoggerData;
+  OldEvent: TNotifyEvent;
+begin
+  n := FLL_FindLoggerData(Sender);
+  if n < 0 then Exit;
+
+  Data := FLL_LoggerArr[n];
+  FLL_QueueLog(Data.Fm, 'Удаление', FLL_BuildSnapshotFields(n), n);
+
+  SetLength(Data.MainSnapshots, 0);
+  SetLength(Data.SnapshotsBefore, 0);
+  OldEvent := Data.OldAfterDelete;
+  FLL_LoggerArr[n] := Data;
+
+  FLL_CallOld(n, OldEvent, Sender);
+end;
+
+// ------------------------------------------------------------
+// ЗАКРЫТИЕ БАЗЫ ДАННЫХ
+// ------------------------------------------------------------
+
+procedure FLL_DBClose(Sender: TObject);
+begin
+  SetLength(FLL_LoggerArr, 0);
+  FLL_ClearPending;
+
+  if FLL_LogTimer <> nil then
+  begin
+    FLL_LogTimer.Enabled := False;
+    FLL_LogTimer.Free;
+    FLL_LogTimer := nil;
+  end;
+
+  if FLL_OldDBClose <> nil then
+    FLL_OldDBClose(Sender);
+end;
+
+// ------------------------------------------------------------
+// ГЛАВНАЯ ФУНКЦИЯ ДЕЙСТВИЯ
+// ------------------------------------------------------------
+
+function FormChangeLogger(LogFormName: String; LogField: String;
+  MainFields: TVariantArray2d; IdFields: TVariantArray2d;
+  TrackDetail: Boolean; DetailFormName: String;
+  DetailFields: TVariantArray2d; BeforeTable: String;
+  BeforeField: String; AfterTable: String;
+  AfterField: String): Boolean;
+var
+  Data: TFLLoggerData;
+  n, i: Integer;
+  S:    String;
+begin
+  Result := False;
+  if Self = nil then Exit;
+  if FLL_FindLoggerData(Self) >= 0 then Exit;
+
+  if not FLL_Hooked then
+  begin
+    FLL_Hooked := True;
+    FLL_OldDBClose := MainWindow.OnDatabaseClose;
+    MainWindow.OnDatabaseClose := @FLL_DBClose;
+  end;
+
+  Data.Fm             := Self;
+  Data.Skip           := False;
+  Data.WasInsert      := False;
+  Data.LogFormName    := LogFormName;
+  Data.LogField       := LogField;
+  Data.TrackDetail    := TrackDetail;
+  Data.DetailFormName := DetailFormName;
+  Data.BeforeTable    := BeforeTable;
+  Data.BeforeField    := BeforeField;
+  Data.AfterTable     := AfterTable;
+  Data.AfterField     := AfterField;
+
+  // Поля основной формы
+  SetLength(Data.MainFields, 0);
+  for i := 0 to High(MainFields) do
+  begin
+    S := Trim(VarToStr(MainFields[i][0]));
+    if S <> '' then
+    begin
+      SetLength(Data.MainFields, Length(Data.MainFields) + 1);
+      Data.MainFields[High(Data.MainFields)] := S;
+    end;
+  end;
+
+  // Поля идентификации записи
+  SetLength(Data.IdFields, 0);
+  for i := 0 to High(IdFields) do
+  begin
+    S := Trim(VarToStr(IdFields[i][0]));
+    if S <> '' then
+    begin
+      SetLength(Data.IdFields, Length(Data.IdFields) + 1);
+      Data.IdFields[High(Data.IdFields)] := S;
+    end;
+  end;
+
+  // Поля подчиненной формы
+  SetLength(Data.DetailFields, 0);
+  for i := 0 to High(DetailFields) do
+  begin
+    S := Trim(VarToStr(DetailFields[i][0]));
+    if S <> '' then
+    begin
+      SetLength(Data.DetailFields, Length(Data.DetailFields) + 1);
+      Data.DetailFields[High(Data.DetailFields)] := S;
+    end;
+  end;
+
+  SetLength(Data.MainSnapshots, 0);
+  SetLength(Data.SnapshotsBefore, 0);
+
+  Data.OldBeforeEdit   := Self.OnBeforeEdit;
+  Data.OldBeforePost   := Self.OnBeforePost;
+  Data.OldAfterPost    := Self.OnAfterPost;
+  Data.OldBeforeDelete := Self.OnBeforeDelete;
+  Data.OldAfterDelete  := Self.OnAfterDelete;
+  Data.OldBeforeInsert := Self.OnBeforeInsert;
+
+  Self.OnBeforeEdit   := @FLL_BeforeEdit;
+  Self.OnBeforePost   := @FLL_BeforePost;
+  Self.OnAfterPost    := @FLL_AfterPost;
+  Self.OnBeforeDelete := @FLL_BeforeDelete;
+  Self.OnAfterDelete  := @FLL_AfterDelete;
+  Self.OnBeforeInsert := @FLL_BeforeInsert;
+
+  n := Length(FLL_LoggerArr);
+  SetLength(FLL_LoggerArr, n + 1);
+  FLL_LoggerArr[n] := Data;
+
+  Result := True;
+end;

@@ -1,5 +1,5 @@
 // ============================================================
-// ПОЛЬЗОВАТЕЛЬСКИЙ МОДУЛЬ: fl_slave (v2.0)
+// ПОЛЬЗОВАТЕЛЬСКИЙ МОДУЛЬ: fl_slave (v2.1)
 // Подключается директивой {$I fl_slave} в модуле формы
 // с подчинённой Detail-формой.
 //
@@ -11,14 +11,20 @@
 // Если при сохранении НЕТ изменений ни по основной, ни по
 // подчинённой форме — запись в журнал НЕ создаётся.
 //
-// Если изменения ТОЛЬКО по подчинённой форме — в "Изменения"
-// пишутся текущие значения полей основной формы (для идентификации).
+// При редактировании в "Изменения" добавляется блок идентификации
+// записи — значения полей из FLS_ID_FIELDS. Это позволяет определить
+// изменённую запись, даже если менялась только подчинённая таблица.
 //
 // В подчинённые таблицы журнала пишутся ОТОБРАЖАЕМЫЕ ЗНАЧЕНИЯ полей
 // (не ID). Формат строки: "Поле1: значение1 | Поле2: значение2 | ..."
 //
 // Запись в журнал отложена через TTimer, чтобы основная форма
 // успела вернуться в стабильное состояние после Post.
+//
+// Отличия v2.1 от v2.0:
+//   - Добавлен список полей идентификации FLS_ID_FIELDS. При
+//     редактировании значения этих полей пишутся в "Изменения"
+//     перед списком изменённых полей основной формы.
 //
 // Отличия v2.0 от v1.x (рефакторинг/оптимизация):
 //   - Списки отслеживаемых полей (основной и подчинённой формы)
@@ -50,6 +56,13 @@ const
   FLS_LOG_RECID_FIELD  = 'ЗаписьID';
 
   FLS_TRACKED_FIELDS   = 'Изделие;Наименование спецификации';
+
+  // --- Поля идентификации ОСНОВНОЙ формы ---
+  // Через ; без пробелов. При редактировании значения этих полей
+  // записываются в "Изменения", чтобы можно было определить запись
+  // (в том числе если менялась только подчинённая таблица).
+  // Для lookup-полей пишется отображаемое значение.
+  FLS_ID_FIELDS = 'Изделие;Наименование спецификации';
 
   FLS_DETAIL_FORM_NAME = 'Состав спецификации';
 
@@ -104,6 +117,7 @@ var
   FLS_PendingLog:      TPendingLog;
   FLS_LogTimer:        TTimer;
   FLS_FieldList:       array of String;  // Кэш полей основной формы
+  FLS_IdFieldList:     array of String;  // Кэш полей идентификации
   FLS_DetailFieldList: array of String;  // Кэш полей подчинённой формы
   FLS_FieldsReady:     Boolean;          // Кэш заполнен
 
@@ -162,6 +176,16 @@ begin
       begin
         SetLength(FLS_FieldList, Length(FLS_FieldList) + 1);
         FLS_FieldList[High(FLS_FieldList)] := Trim(SL[i]);
+      end;
+
+    // Поля идентификации основной формы
+    SL.DelimitedText := FLS_ID_FIELDS;
+    SetLength(FLS_IdFieldList, 0);
+    for i := 0 to SL.Count - 1 do
+      if Trim(SL[i]) <> '' then
+      begin
+        SetLength(FLS_IdFieldList, Length(FLS_IdFieldList) + 1);
+        FLS_IdFieldList[High(FLS_IdFieldList)] := Trim(SL[i]);
       end;
 
     // Поля подчинённой формы
@@ -451,6 +475,26 @@ begin
   end;
 end;
 
+// Значения полей идентификации записи (FLS_ID_FIELDS)
+function FLS_BuildIdentifier(n: Integer): String;
+var
+  Data: TSlaveLoggerData;
+  i:    Integer;
+  FieldValue: String;
+begin
+  Result := '';
+  FLS_ParseFieldLists;
+  if Length(FLS_IdFieldList) = 0 then Exit;
+
+  Data := FLS_LoggerArr[n];
+  Result := 'Идентификация записи:';
+  for i := 0 to High(FLS_IdFieldList) do
+  begin
+    FieldValue := FLS_GetDisplayValue(Data.Fm, FLS_IdFieldList[i]);
+    Result := Result + #13#10 + '  • ' + FLS_IdFieldList[i] + ': "' + FieldValue + '"';
+  end;
+end;
+
 // ------------------------------------------------------------
 // ЗАПОЛНЕНИЕ ПОДЧИНЁННОЙ ФОРМЫ ЖУРНАЛА
 // ------------------------------------------------------------
@@ -483,6 +527,7 @@ var
   DetailBefore: TdxForm;
   DetailAfter:  TdxForm;
   DetailChanged, HasChanges: Boolean;
+  IdText:       String;
 begin
   if not FLS_PendingLog.Valid then Exit;
 
@@ -495,14 +540,28 @@ begin
   DetailChanged := not FLS_DetailSnapshotsEqual(FLS_PendingLog.SnapshotsBefore,
                                                 FLS_PendingLog.SnapshotsAfter);
 
+  // При редактировании в "Изменения" добавляем идентификацию записи:
+  // она нужна и при изменении полей основной формы, и когда менялась
+  // только подчинённая таблица
+  if FLS_PendingLog.ActionType = 'Редактирование' then
+  begin
+    if DetailChanged or (Trim(FLS_PendingLog.MainLogText) <> '') then
+    begin
+      IdText := FLS_BuildIdentifier(FLS_PendingLog.FormIndex);
+      if IdText <> '' then
+      begin
+        if Trim(FLS_PendingLog.MainLogText) <> '' then
+          FLS_PendingLog.MainLogText :=
+            IdText + #13#10 + #13#10 + FLS_PendingLog.MainLogText
+        else
+          FLS_PendingLog.MainLogText := IdText;
+      end;
+    end;
+  end;
+
   HasChanges := FLS_PendingLog.WasInsert
                 or (Trim(FLS_PendingLog.MainLogText) <> '')
                 or DetailChanged;
-
-  // Если изменений по основной форме НЕТ, но есть по подчинённой —
-  // заполняем текст текущими значениями основной формы
-  if DetailChanged and (Trim(FLS_PendingLog.MainLogText) = '') then
-    FLS_PendingLog.MainLogText := FLS_BuildCurrentFields(FLS_PendingLog.FormIndex);
 
   if not HasChanges then
   begin
