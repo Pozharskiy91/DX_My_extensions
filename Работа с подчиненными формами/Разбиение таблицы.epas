@@ -1,0 +1,533 @@
+{@module
+Author=Developer
+Version=1.0
+Description=Разбиение подчиненной таблицы: выделенные строки переносятся в новую запись выбранной формы с возможностью удаления исходных строк.
+@}
+
+const
+  DVS_MSG_CAPTION = 'Разбиение таблицы';
+
+var
+  DVS_OldOnCreateForm: TCreateFormEvent;
+  DVS_HookInstalled: Boolean;
+  DVS_MultiSelectTables: TStringList;
+
+// ------------------------------------------------------------
+// Мультивыбор строк (по образцу kok80-ExportToExcel)
+// ------------------------------------------------------------
+
+procedure DVS_EnableMultiSelectIfNeeded(Fm: TdxForm);
+begin
+  if (Fm = nil) or (DVS_MultiSelectTables = nil) then Exit;
+  if Fm.Grid = nil then Exit;
+  if DVS_MultiSelectTables.IndexOf(Fm.FormCaption) >= 0 then
+    Fm.Grid.Options := Fm.Grid.Options + [dgMultiselect];
+end;
+
+procedure DVS_MainWindowOnCreateForm(Sender: TObject; Fm: TdxForm);
+var
+  i: Integer;
+begin
+  if DVS_OldOnCreateForm <> nil then
+    DVS_OldOnCreateForm(Sender, Fm);
+  if Fm = nil then Exit;
+  try
+    DVS_EnableMultiSelectIfNeeded(Fm);
+    for i := 0 to Fm.FormCount - 1 do
+      DVS_EnableMultiSelectIfNeeded(Fm.FormByIndex[i]);
+  except
+  end;
+end;
+
+procedure DVS_RegisterSourceTable(const TableName: String);
+begin
+  if (not DVS_HookInstalled) and (MainWindow <> nil) then
+  begin
+    DVS_MultiSelectTables := TStringList.Create;
+    DVS_OldOnCreateForm := MainWindow.OnCreateForm;
+    MainWindow.OnCreateForm := @DVS_MainWindowOnCreateForm;
+    DVS_HookInstalled := True;
+  end;
+  if DVS_MultiSelectTables = nil then Exit;
+  if Trim(TableName) = '' then Exit;
+  if DVS_MultiSelectTables.IndexOf(TableName) < 0 then
+    DVS_MultiSelectTables.Add(TableName);
+end;
+
+// ------------------------------------------------------------
+// Вспомогательные процедуры
+// ------------------------------------------------------------
+
+// Собирает RecId выделенных строк. Возвращает False, если среди них есть несохранённые.
+function DVS_CollectSelectedIds(SourceFm: TdxForm; Count: Integer; IdList: TStringList): Boolean;
+var
+  i, Id: Integer;
+begin
+  Result := True;
+  if (SourceFm = nil) or (IdList = nil) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  IdList.Clear;
+  SourceFm.DisableControls;
+  try
+    for i := 0 to Count - 1 do
+    begin
+      SourceFm.Grid.MoveToSelectedRow(i);
+      Id := SourceFm.RecId;
+      if Id <= 0 then
+      begin
+        Result := False;
+        Exit;
+      end;
+      if IdList.IndexOf(IntToStr(Id)) < 0 then
+        IdList.Add(IntToStr(Id));
+    end;
+  finally
+    SourceFm.EnableControls;
+  end;
+end;
+
+// Подходит ли компонент для автоматического копирования значения поля.
+function DVS_IsMappableField(Cmp: TComponent): Boolean;
+begin
+  Result := False;
+  if Cmp = nil then Exit;
+  Result := (Cmp is TdxEdit) or (Cmp is TdxMemo) or (Cmp is TdxComboBox) or
+    (Cmp is TdxCalcEdit) or (Cmp is TdxDateEdit) or (Cmp is TdxTimeEdit) or
+    (Cmp is TdxCheckBox) or (Cmp is TdxLookupComboBox) or
+    (Cmp is TdxObjectField);
+end;
+
+// Автоматическое сопоставление полей таблиц по совпадению имён.
+procedure DVS_BuildAutoMapping(SourceRowFm, TargetRowFm: TdxForm;
+  SrcFields, DstFields: TStringList);
+var
+  i, j: Integer;
+  SrcName, DstName: String;
+  Cmp: TComponent;
+begin
+  if (SrcFields = nil) or (DstFields = nil) then Exit;
+  SrcFields.Clear;
+  DstFields.Clear;
+  if (SourceRowFm = nil) or (TargetRowFm = nil) then Exit;
+
+  for i := 0 to TargetRowFm.ComponentCount - 1 do
+  begin
+    Cmp := TargetRowFm.Components[i];
+    if not DVS_IsMappableField(Cmp) then Continue;
+    DstName := Trim(GetComponentFieldName(Cmp));
+    if DstName = '' then Continue;
+
+    for j := 0 to SourceRowFm.ComponentCount - 1 do
+    begin
+      if not DVS_IsMappableField(SourceRowFm.Components[j]) then Continue;
+      SrcName := Trim(GetComponentFieldName(SourceRowFm.Components[j]));
+      if SrcName = '' then Continue;
+      if AnsiUpperCase(SrcName) = AnsiUpperCase(DstName) then
+      begin
+        SrcFields.Add(SrcName);
+        DstFields.Add(DstName);
+        Break;
+      end;
+    end;
+  end;
+end;
+
+// Удаляет из исходной формы строки с указанными RecId.
+function DVS_DeleteRowsByIds(SourceFm: TdxForm; IdList: TStringList): Integer;
+var
+  CurId, Guard: Integer;
+  DelStatus: TAccessStatus;
+begin
+  Result := 0;
+  if (SourceFm = nil) or (IdList = nil) or (IdList.Count = 0) then Exit;
+  SourceFm.DisableControls;
+  try
+    SourceFm.MoveFirst;
+    Guard := 0;
+    while (not SourceFm.Eof) and (Guard < 1000000) do
+    begin
+      Inc(Guard);
+      if IdList.IndexOf(IntToStr(SourceFm.RecId)) >= 0 then
+      begin
+        CurId := SourceFm.RecId;
+        DelStatus := SourceFm.Delete;
+        if DelStatus = asOk then
+          Inc(Result)
+        else
+        begin
+          if (not SourceFm.Eof) and (SourceFm.RecId = CurId) then
+            SourceFm.MoveNext;
+        end;
+      end
+      else
+        SourceFm.MoveNext;
+    end;
+  finally
+    SourceFm.EnableControls;
+  end;
+end;
+
+// ------------------------------------------------------------
+// ДЕЙСТВИЕ: Разбиение таблицы
+// ------------------------------------------------------------
+
+{@action
+Id=B14A79D9-E796-4608-A9AF-D0B2172ED642
+Target=button
+OrigName=SplitTableBySelection
+Name=Разбиение таблицы
+Group=Работа с подчиненными формами
+UI=<ui>
+  <divider caption="Исходная таблица"/>
+  <childform name="sourceTable" caption="Исходная таблица" required="1" texthint="Подчиненная таблица текущей формы, выделенные строки которой переносятся в новую запись"/>
+
+  <divider caption="Новая запись"/>
+  <form name="targetForm" caption="Целевая форма" required="1" texthint="Форма, в которой будет создана новая запись. Для разбиения текущей формы выберите её же"/>
+  <childform name="targetTable" source="targetForm" caption="Целевая таблица" required="1" texthint="Подчиненная таблица целевой формы, в которую будут скопированы выделенные строки"/>
+  <checkbox name="showEdtWin" caption="Показать окно редактирования новой записи" defaultvalue="1" texthint="Если включено, после заполнения откроется окно новой записи для проверки и редактирования. Если выключено — запись сохраняется сразу"/>
+
+  <divider caption="Поля новой записи (необязательно)"/>
+  <grid name="fillFieldsFm" caption="Поля формы" height="150">
+    <field name="mainFld" caption="Поле целевой формы" source="targetForm" filter="text;number;date;time;object;counter;checkbox" required="1"/>
+    <expr name="expr" caption="Выражение (текущая форма)" required="1"/>
+  </grid>
+
+  <divider caption="Поля строк таблицы"/>
+  <grid name="fillFieldsTab" caption="Поля таблицы" height="180">
+    <field name="fld" caption="Поле целевой таблицы" source="targetTable" filter="text;number;date;time;object;counter;checkbox" required="1"/>
+    <expr name="sourceExpr" caption="Выражение (выделенная строка)" source="sourceTable" required="1"/>
+  </grid>
+
+  <ifgrid grid="fillFieldsFm">
+    <if expr="!SameTypes(expr, mainFld)" msg="Результат выражения не совпадает с типом поля."/>
+  </ifgrid>
+  <ifgrid grid="fillFieldsTab">
+    <if expr="!SameTypes(sourceExpr, fld)" msg="Результат выражения не совпадает с типом поля."/>
+  </ifgrid>
+</ui>
+Description=<html>
+<b>Разбиение таблицы v1.0</b><br/><br/>
+
+<b>Назначение:</b><br/>
+Быстрое разбиение подчиненной таблицы: выделенные строки переносятся в новую запись
+выбранной формы. После создания новой записи задаётся вопрос
+«Удалить записи из исходной таблицы?».<br/><br/>
+
+<b>Как настроить:</b><br/>
+1. <b>Исходная таблица</b> — подчиненная таблица текущей формы, из которой берутся выделенные строки.<br/>
+2. <b>Целевая форма</b> — форма, в которой будет создана новая запись. Для разбиения текущей формы выберите её же.<br/>
+3. <b>Целевая таблица</b> — подчиненная таблица целевой формы, куда копируются строки.<br/>
+4. <b>Показать окно редактирования новой записи</b> — если включено, после заполнения откроется окно
+новой записи для проверки и редактирования. При отмене окна исходные строки не удаляются.
+Если выключено — новая запись сохраняется сразу.<br/>
+5. <b>Поля формы</b> — необязательное соответствие «поле целевой формы — выражение в контексте текущей формы».
+Если таблица пуста, новая запись заполняется значениями по умолчанию.<br/>
+6. <b>Поля таблицы</b> — соответствие «поле целевой таблицы — выражение в контексте выделенной строки».
+Если таблица пуста, поля строк копируются автоматически по совпадению имён
+(кроме счётчиков, RecordId и файлов).<br/><br/>
+
+<b>Как пользоваться:</b><br/>
+1. При первом нажатии кнопки для исходной таблицы включается множественное выделение строк
+(в дальнейшем оно включается автоматически для этой таблицы).<br/>
+2. Выделите нужные строки в таблице (Ctrl+клик) и нажмите кнопку ещё раз.<br/>
+3. Будет создана новая запись с полями и скопированными строками. Если открыто окно редактирования —
+проверьте данные и нажмите «ОК».<br/>
+4. На вопрос «Удалить записи из исходной таблицы?» ответьте «Да» или «Нет».<br/><br/>
+
+<b>Примечания:</b><br/>
+• Исходная запись должна быть сохранена (действие не выполняется в режиме создания новой записи).<br/>
+• Если среди выделенных строк есть несохранённые строки, сохраните текущую запись и повторите действие.<br/>
+• Удаление исходных строк выполняется только после подтверждения и сохранения исходной записи.<br/>
+• Если целевая форма совпадает с текущей, новая запись создаётся как отдельная запись той же формы.
+</html>
+@}
+function SplitTableBySelection(sourceTable, targetForm, targetTable: String;
+  showEdtWin: Boolean; fillFieldsFm, fillFieldsTab: TVariantArray2d): Boolean;
+var
+  SourceFm, TargetFm, TargetTableFm: TdxForm;
+  SelectedIds: TStringList;
+  AutoSrc, AutoDst: TStringList;
+  i, j, SelectedCount, MovedCount, DeletedCount: Integer;
+  UsedEditWindow, CanDeleteSource: Boolean;
+  FldName: String;
+begin
+  Result := False;
+  if Self = nil then Exit;
+
+  SourceFm := nil;
+  try
+    SourceFm := Self.Forms[sourceTable];
+  except
+    SourceFm := nil;
+  end;
+  if SourceFm = nil then
+  begin
+    MessageDlg(DVS_MSG_CAPTION,
+      'В текущей форме не найдена исходная таблица "' + sourceTable + '".',
+      mtError, [mbOk]);
+    Exit;
+  end;
+
+  if SourceFm.Grid = nil then
+  begin
+    MessageDlg(DVS_MSG_CAPTION,
+      'У таблицы "' + sourceTable + '" отсутствует табличная часть.',
+      mtError, [mbOk]);
+    Exit;
+  end;
+
+  DVS_RegisterSourceTable(sourceTable);
+
+  if not (dgMultiselect in SourceFm.Grid.Options) then
+  begin
+    SourceFm.Grid.Options := SourceFm.Grid.Options + [dgMultiselect];
+    MessageDlg(DVS_MSG_CAPTION,
+      'Для таблицы "' + sourceTable + '" включён режим множественного выделения строк.' + #13#10 +
+      'Выделите нужные строки (Ctrl+клик) и нажмите кнопку ещё раз.',
+      mtInformation, [mbOk]);
+    Exit;
+  end;
+
+  if Self.State = dsInsert then
+  begin
+    MessageDlg(DVS_MSG_CAPTION,
+      'Сначала сохраните текущую запись, затем выделите строки и повторите действие.',
+      mtInformation, [mbOk]);
+    Exit;
+  end;
+
+  SelectedCount := SourceFm.Grid.SelectedRowCount;
+  if SelectedCount <= 0 then
+  begin
+    MessageDlg(DVS_MSG_CAPTION,
+      'В таблице "' + sourceTable + '" не выделено ни одной строки.' + #13#10 +
+      'Выделите нужные строки (Ctrl+клик) и повторите действие.',
+      mtInformation, [mbOk]);
+    Exit;
+  end;
+
+  SelectedIds := nil;
+  AutoSrc := nil;
+  AutoDst := nil;
+  TargetFm := nil;
+  UsedEditWindow := False;
+
+  try
+    try
+      SelectedIds := TStringList.Create;
+      if not DVS_CollectSelectedIds(SourceFm, SelectedCount, SelectedIds) then
+      begin
+        MessageDlg(DVS_MSG_CAPTION,
+          'Среди выделенных строк есть несохранённые строки.' + #13#10 +
+          'Сохраните текущую запись и повторите действие.',
+          mtInformation, [mbOk]);
+        Exit;
+      end;
+
+      TargetFm := TdxForm.Create(targetForm);
+      TargetFm.Open;
+
+      TargetTableFm := nil;
+      try
+        TargetTableFm := TargetFm.Forms[targetTable];
+      except
+        TargetTableFm := nil;
+      end;
+      if TargetTableFm = nil then
+      begin
+        MessageDlg(DVS_MSG_CAPTION,
+          'В целевой форме "' + targetForm + '" не найдена таблица "' + targetTable + '".',
+          mtError, [mbOk]);
+        Exit;
+      end;
+
+      if Length(fillFieldsTab) = 0 then
+      begin
+        AutoSrc := TStringList.Create;
+        AutoDst := TStringList.Create;
+        DVS_BuildAutoMapping(SourceFm, TargetTableFm, AutoSrc, AutoDst);
+        if AutoDst.Count = 0 then
+        begin
+          MessageDlg(DVS_MSG_CAPTION,
+            'Не найдено совпадающих по имени полей исходной и целевой таблиц.' + #13#10 +
+            'Заполните таблицу «Поля строк таблицы» в настройках действия.',
+            mtError, [mbOk]);
+          Exit;
+        end;
+      end;
+
+      if TargetFm.Append <> asOk then
+      begin
+        MessageDlg(DVS_MSG_CAPTION,
+          'Не удалось создать новую запись в форме "' + targetForm + '".',
+          mtError, [mbOk]);
+        Exit;
+      end;
+
+      // Поля основной формы новой записи
+      for i := 0 to High(fillFieldsFm) do
+      begin
+        FldName := Trim(VarToStr(fillFieldsFm[i][0]));
+        if FldName <> '' then
+          TargetFm.Fields[FldName] := evalExpr(fillFieldsFm[i][1], Self);
+      end;
+
+      // Копирование выделенных строк исходной таблицы
+      MovedCount := 0;
+      SourceFm.DisableControls;
+      try
+        SourceFm.MoveFirst;
+        while not SourceFm.Eof do
+        begin
+          if SelectedIds.IndexOf(IntToStr(SourceFm.RecId)) >= 0 then
+          begin
+            if TargetTableFm.Append <> asOk then
+              RaiseException(erCustomError, 'Не удалось добавить строку в целевую таблицу.');
+
+            if Length(fillFieldsTab) > 0 then
+            begin
+              for j := 0 to High(fillFieldsTab) do
+              begin
+                FldName := Trim(VarToStr(fillFieldsTab[j][0]));
+                if FldName <> '' then
+                  TargetTableFm.Fields[FldName] := evalExpr(fillFieldsTab[j][1], SourceFm);
+              end;
+            end
+            else
+            begin
+              for j := 0 to AutoDst.Count - 1 do
+                TargetTableFm.Fields[AutoDst[j]] := SourceFm.Fields[AutoSrc[j]];
+            end;
+
+            TargetTableFm.Post;
+            Inc(MovedCount);
+          end;
+          SourceFm.MoveNext;
+        end;
+      finally
+        SourceFm.EnableControls;
+      end;
+
+      if MovedCount <> SelectedIds.Count then
+        RaiseException(erCustomError,
+          'Не удалось перенести все выделенные строки (' + IntToStr(MovedCount) +
+          ' из ' + IntToStr(SelectedIds.Count) + ').');
+
+      // Сохранение новой записи
+      if showEdtWin and (TargetFm.EditWindow <> nil) then
+      begin
+        UsedEditWindow := True;
+        TargetFm.EditWindow.Caption :=
+          TargetFm.EditWindow.Caption + ' <Разбиение таблицы: ' + sourceTable + '>';
+        if TargetFm.EditWindow.ShowModal = mrOk then
+        begin
+          if not TargetFm.Validate then
+          begin
+            TargetFm.Cancel;
+            Exit;
+          end;
+          TargetFm.Post;
+        end
+        else
+        begin
+          TargetFm.Cancel;
+          Exit;
+        end;
+      end
+      else
+      begin
+        if not TargetFm.Validate then
+        begin
+          TargetFm.Cancel;
+          MessageDlg(DVS_MSG_CAPTION,
+            'Новая запись не прошла проверку заполнения и не сохранена.',
+            mtWarning, [mbOk]);
+          Exit;
+        end;
+        TargetFm.Post;
+      end;
+
+      Result := True;
+
+      // Вопрос об удалении исходных строк
+      if MessageDlg(DVS_MSG_CAPTION, 'Удалить записи из исходной таблицы?',
+        mtConfirmation, [mbYes, mbNo]) = mrYes then
+      begin
+        CanDeleteSource := True;
+        if Self.State = dsBrowse then
+        begin
+          if Self.Edit <> asOk then
+          begin
+            CanDeleteSource := False;
+            MessageDlg(DVS_MSG_CAPTION,
+              'Не удалось перевести исходную запись в режим редактирования.' + #13#10 +
+              'Записи исходной таблицы не удалены.',
+              mtWarning, [mbOk]);
+          end;
+        end
+        else if Self.State <> dsEdit then
+        begin
+          CanDeleteSource := False;
+          MessageDlg(DVS_MSG_CAPTION,
+            'Исходная запись недоступна для редактирования.' + #13#10 +
+            'Записи исходной таблицы не удалены.',
+            mtWarning, [mbOk]);
+        end;
+
+        if CanDeleteSource then
+        begin
+          DeletedCount := DVS_DeleteRowsByIds(SourceFm, SelectedIds);
+          if DeletedCount > 0 then
+            Self.Post;
+
+          if DeletedCount < SelectedIds.Count then
+          begin
+            if DeletedCount = 0 then
+              MessageDlg(DVS_MSG_CAPTION,
+                'Не удалось удалить строки из исходной таблицы.',
+                mtWarning, [mbOk])
+            else
+              MessageDlg(DVS_MSG_CAPTION,
+                'Удалено строк: ' + IntToStr(DeletedCount) + ' из ' + IntToStr(SelectedIds.Count) + '.',
+                mtWarning, [mbOk]);
+          end;
+        end;
+
+        try
+          SourceFm.Grid.ClearRowsSelection;
+        except
+        end;
+      end;
+
+      if not UsedEditWindow then
+        MsgBox(DVS_MSG_CAPTION,
+          'Создана новая запись. Перенесено строк: ' + IntToStr(MovedCount) + '.');
+    except
+      MsgBox('Ошибка', ExceptionParam);
+    end;
+  finally
+    if SelectedIds <> nil then
+      SelectedIds.Free;
+    if AutoSrc <> nil then
+      AutoSrc.Free;
+    if AutoDst <> nil then
+      AutoDst.Free;
+    if TargetFm <> nil then
+    begin
+      try
+        if TargetFm.State in [dsInsert, dsEdit] then
+          TargetFm.Cancel;
+      except
+      end;
+      try
+        TargetFm.Close;
+      except
+      end;
+      TargetFm.Free;
+      TargetFm := nil;
+    end;
+  end;
+end;
